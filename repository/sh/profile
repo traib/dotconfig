@@ -1,48 +1,85 @@
+_prepend_path() {
+  [ -d "${1}" ] || return 0
+  case ":${PATH}:" in
+    *":${1}:"*) ;;
+    *) export PATH="${1}:${PATH}" ;;
+  esac
+}
+
 # Homebrew
-if [ -x '/opt/homebrew/bin/brew' ]
+_brew_bin=''
+for _candidate in \
+  '/opt/homebrew/bin/brew' \
+  '/usr/local/bin/brew' \
+  '/home/linuxbrew/.linuxbrew/bin/brew' \
+  "${HOME}/.linuxbrew/bin/brew"
+do
+  if [ -x "${_candidate}" ]
+  then
+    _brew_bin="${_candidate}"
+    break
+  fi
+done
+if [ -z "${_brew_bin}" ]
+then
+  _brew_bin="$(command -v brew 2>/dev/null)"
+fi
+if [ -n "${_brew_bin}" ] && [ -x "${_brew_bin}" ]
 then
   export HOMEBREW_NO_ANALYTICS=1
+  export HOMEBREW_NO_ASK=1
   export HOMEBREW_NO_INSECURE_REDIRECT=1
+  export HOMEBREW_UPGRADE_GREEDY=1
   export HOMEBREW_CASK_OPTS='--require-sha'
-  eval "$(/opt/homebrew/bin/brew shellenv)"
+  case ":${PATH}:" in
+    *":${HOMEBREW_PREFIX:-/nonexistent}/bin:"*) ;;
+    *) eval "$("${_brew_bin}" shellenv)" ;;
+  esac
 fi
+unset _brew_bin _candidate
 
 # Flyway
-if [ -x '/opt/homebrew/bin/flyway' ]
+if command -v flyway >/dev/null 2>&1
 then
   export REDGATE_DISABLE_TELEMETRY=1
 fi
 
 # Go
-if [ -x '/opt/homebrew/bin/go' ]
+if command -v go >/dev/null 2>&1
 then
   export GOPATH="${HOME}/.go"
-  export PATH="${GOPATH}/bin:${PATH}"
+  _prepend_path "${GOPATH}/bin"
 fi
 
-# Make
-if [ -x '/opt/homebrew/bin/gmake' ]
+# Homebrew keg-only tools (all Homebrew prefixes symlink formulas under $HOMEBREW_PREFIX/opt)
+if [ -n "${HOMEBREW_PREFIX-}" ]
 then
-  export PATH="/opt/homebrew/opt/make/libexec/gnubin:${PATH}"
+  _prepend_path "${HOMEBREW_PREFIX}/opt/make/libexec/gnubin"
+
+  if [ -d "${HOMEBREW_PREFIX}/opt/python@3/libexec/bin" ]
+  then
+    _prepend_path "${HOMEBREW_PREFIX}/opt/python@3/libexec/bin"
+  else
+    _py_dir="$(find "${HOMEBREW_PREFIX}/opt" -maxdepth 1 -name 'python@3.*' 2>/dev/null | sort -V | tail -n 1)"
+    if [ -n "${_py_dir}" ]
+    then
+      _prepend_path "${_py_dir}/libexec/bin"
+    fi
+    unset _py_dir
+  fi
+
+  _prepend_path "${HOMEBREW_PREFIX}/opt/rustup/bin"
 fi
 
-# Python
-if [ -x '/opt/homebrew/bin/python3' ]
+unset -f _prepend_path
+
+# Use VSCode as the default text editor when available, except for sudoedit
+if command -v code >/dev/null 2>&1
 then
-  export PATH="$(brew --prefix python)/libexec/bin:${PATH}"
+  export VISUAL='code --new-window --wait'
+else
+  export VISUAL='vi'
 fi
-
-# Rustup
-if [ -x '/opt/homebrew/opt/rustup/bin/rustup-init' ]
-then
-  export PATH="/opt/homebrew/opt/rustup/bin:${PATH}"
-fi
-
-# Use VSCode as the default text editor, except for sudoedit
-case "${OSTYPE}" in
-  darwin*) alias code='open -b com.microsoft.VSCode "$@"' ;;
-esac
-export VISUAL='code --new-window --wait'
 export EDITOR="${VISUAL}"
 export SUDO_EDITOR='vi'
 
