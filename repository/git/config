@@ -18,17 +18,37 @@
 	rs = restore --patch
 	rss = restore --patch --staged
 	st = status
+[branch]
+	sort = -committerdate
 [color]
 	ui = auto
+[commit]
+	verbose = true
 [core]
 	autocrlf = input
-	editor = code --new-window --wait
 	eol = lf
 [diff]
+	algorithm = histogram
+	colorMoved = plain
 	mnemonicPrefix = true
+[fetch]
+	prune = true
+[fsck]
+	zeroPaddedFilemode = warn
 [init]
 	defaultBranch = master
 [log]
 	date = iso
+[merge]
+	conflictstyle = zdiff3
 [pull]
 	rebase = true
+[rebase]
+	autoSquash = true
+	autoStash = true
+[rerere]
+	enabled = true
+[tag]
+	sort = version:refname
+[transfer]
+	fsckObjects = true
