@@ -1,20 +1,45 @@
 {
     "[python]": {
-        "editor.formatOnSave": true,
         "editor.codeActionsOnSave": {
-            "source.fixAll": "explicit",
-            "source.organizeImports": "explicit"
+            "source.fixAll.ruff": "explicit",
+            "source.organizeImports.ruff": "explicit"
         },
-        "editor.defaultFormatter": "charliermarsh.ruff"
+        "editor.defaultFormatter": "charliermarsh.ruff",
+        "editor.formatOnSave": true
     },
     "chat.agent.enabled": false,
     "chat.agent.networkFilter": true,
+    "chat.agent.sandbox.credentials.authenticategh": false,
+    "chat.agent.sandbox.credentials.authenticategit": false,
     "chat.agent.sandbox.enabled": "on",
+    "chat.agent.sandbox.network.allowNetwork": false,
+    "chat.agentHost.claudeAgent.enabled": false,
+    "chat.agentHost.codexAgent.enabled": false,
+    "chat.agentHost.githubMcpServer.enabled": false,
+    "chat.agentsControl.enabled": "hidden",
     "chat.commandCenter.enabled": false,
+    "chat.detectParticipant.enabled": false,
+    "chat.disableAIFeatures": true,
     "chat.extensionTools.enabled": false,
+    "chat.extensionUnification.enabled": false,
     "chat.mcp.access": "none",
     "chat.mcp.apps.enabled": false,
-    "chat.disableAIFeatures": true,
+    "chat.mcp.autostart": "never",
+    "chat.mcp.discovery.enabled": {
+        "claude-desktop": false,
+        "copilot": false,
+        "cursor-global": false,
+        "cursor-workspace": false,
+        "windsurf": false
+    },
+    "chat.mcp.gallery.enabled": false,
+    "chat.mcp.workspaceRootConfig.enabled": false,
+    "chat.plugins.enabled": false,
+    "chat.tools.terminal.enableAutoApprove": false,
+    "chat.useAgentSkills": false,
+    "chat.useAgentsMdFile": false,
+    "chat.useHooks": false,
+    "debug.javascript.automaticallyTunnelRemoteServer": false,
     "diffEditor.diffAlgorithm": "advanced",
     "diffEditor.experimental.showMoves": true,
     "diffEditor.hideUnchangedRegions.enabled": true,
@@ -23,49 +48,104 @@
     "editor.fontFamily": "Inconsolata, monospace",
     "editor.fontSize": 16,
     "editor.formatOnSave": true,
+    "editor.inlineSuggest.enabled": false,
     "editor.lineHeight": 1.2,
     "editor.renderWhitespace": "trailing",
     "editor.suggestSelection": "first",
     "editor.tabSize": 2,
-    "extensions.autoUpdate": "onlyEnabledExtensions",
-    "extensions.ignoreRecommendations": true,
-    "files.eol": "\n",
-    "files.exclude": {
-        "**/.classpath": true,
-        "**/.project": true,
-        "**/.settings": true,
-        "**/.factorypath": true
+    "extensions.allowed": {
+        "charliermarsh.ruff": "stable",
+        "ms-python.debugpy": "stable",
+        "ms-python.python": "stable",
+        "ms-python.vscode-pylance": "stable",
+        "ms-python.vscode-python-envs": "stable",
+        "vscodevim.vim": "stable"
     },
+    "extensions.autoUpdate": "on",
+    "extensions.experimental.affinity": {
+        "vscodevim.vim": 1
+    },
+    "extensions.ignoreRecommendations": true,
+    "extensions.verifySignature": true,
+    "files.eol": "\n",
     "files.insertFinalNewline": true,
     "files.trimFinalNewlines": true,
     "files.trimTrailingWhitespace": true,
-    "java.format.settings.url": "https://raw.githubusercontent.com/google/styleguide/gh-pages/eclipse-java-google-style.xml",
-    "java.recommendations.dependency.analytics.show": false,
-    "json.schemaDownload.enable": false,
-    "notebook.formatOnSave.enabled": true,
-    "notebook.codeActionsOnSave": {
-        "notebook.source.fixAll": "explicit",
-        "notebook.source.organizeImports": "explicit"
+    "files.watcherExclude": {
+        "**/.ruff_cache/**": true,
+        "**/.venv/**": true,
+        "**/__pycache__/**": true,
+        "**/bazel-*/**": true
     },
+    "git.autofetch": false,
+    "git.openRepositoryInParentFolders": "never",
+    "git.terminalAuthentication": false,
+    "github.branchProtection": false,
+    "github.copilot.editor.enableCodeActions": false,
+    "github.copilot.enable": {
+        "*": false
+    },
+    "github.copilot.nextEditSuggestions.enabled": false,
+    "github.copilot.renameSuggestions.triggerAutomatically": false,
+    "github.gitAuthentication": false,
+    "github.showAvatar": false,
+    "http.proxyStrictSSL": true,
+    "js/ts.tsserver.automaticTypeAcquisition.enabled": false,
+    "json.schemaDownload.enable": false,
+    "jsts-chat-features.skills.enabled": false,
+    "notebook.codeActionsOnSave": {
+        "notebook.source.fixAll.ruff": "explicit",
+        "notebook.source.organizeImports.ruff": "explicit"
+    },
+    "notebook.defaultFormatter": "charliermarsh.ruff",
+    "notebook.formatOnSave.enabled": true,
     "npm.fetchOnlinePackageInfo": false,
+    "python.analysis.aiCodeActions": {
+        "convertFormatString": false,
+        "convertLambdaToNamedFunction": false,
+        "generateDocstring": false,
+        "generateSymbol": false,
+        "implementAbstractClasses": false
+    },
+    "python.analysis.aiHoverSummaries": false,
+    "python.analysis.typeCheckingMode": "strict",
     "python.experiments.enabled": false,
+    "python.languageServer": "Pylance",
     "python.showStartPage": false,
-    "rust.clippy_preference": "on",
+    "remote.autoForwardPorts": false,
+    "remote.restoreForwardedPorts": false,
+    "ruff.configurationPreference": "filesystemFirst",
+    "search.exclude": {
+        "**/.ruff_cache": true,
+        "**/.venv": true,
+        "**/__pycache__": true,
+        "**/bazel-*": true
+    },
+    "security.promptForLocalFileProtocolHandling": true,
+    "security.promptForRemoteFileProtocolHandling": true,
+    "security.restrictUNCAccess": true,
     "security.workspace.trust.banner": "never",
     "security.workspace.trust.emptyWindow": false,
+    "security.workspace.trust.enabled": true,
     "security.workspace.trust.startupPrompt": "never",
     "security.workspace.trust.untrustedFiles": "newWindow",
     "task.allowAutomaticTasks": "off",
+    "telemetry.editStats.enabled": false,
     "telemetry.enableCrashReporter": false,
     "telemetry.enableTelemetry": false,
+    "telemetry.feedback.enabled": false,
     "telemetry.telemetryLevel": "off",
     "terminal.integrated.defaultProfile.windows": "Git Bash",
+    "terminal.integrated.enableMultiLinePasteWarning": "always",
     "terminal.integrated.showExitAlert": false,
     "terminal.integrated.showLinkHover": false,
     "typescript.disableAutomaticTypeAcquisition": true,
+    "update.mode": "default",
+    "update.showReleaseNotes": false,
     "vim.changeWordIncludesWhitespace": true,
     "vim.highlightedyank.enable": true,
     "vim.hlsearch": true,
+    "vim.ignorecase": true,
     "vim.normalModeKeyBindings": [
         {
             "before": [
@@ -88,14 +168,16 @@
                 "<C-l>"
             ],
             "commands": [
-                ":nohl",
+                ":nohl"
             ]
-        },
+        }
     ],
+    "vim.smartcase": true,
     "vim.visualstar": true,
     "vim.wrapscan": false,
-    "vsintellicode.modify.editor.suggestSelection": "automaticallyOverrodeDefaultValue",
     "window.restoreWindows": "folders",
+    "workbench.cloudChanges.autoResume": "off",
+    "workbench.cloudChanges.continueOn": "off",
     "workbench.editor.enablePreview": false,
     "workbench.editor.highlightModifiedTabs": true,
     "workbench.editor.wrapTabs": true,
@@ -108,4 +190,5 @@
     "workbench.settings.showAISearchToggle": false,
     "workbench.sideBar.location": "right",
     "workbench.startupEditor": "none",
+    "workbench.trustedDomains.promptInTrustedWorkspace": true
 }
