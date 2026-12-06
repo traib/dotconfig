@@ -1,7 +1,13 @@
-source "${HOME}/.profile"
+if [ -r "${HOME}/.profile" ]
+then
+  source "${HOME}/.profile"
+fi
 
 # https://www.gnu.org/software/bash/manual/html_node/The-Shopt-Builtin.html
-shopt -s checkjobs
+if [ "${BASH_VERSINFO[0]:-0}" -ge 4 ]
+then
+  shopt -s checkjobs
+fi
 shopt -s checkwinsize
 shopt -s cmdhist
 shopt -s failglob

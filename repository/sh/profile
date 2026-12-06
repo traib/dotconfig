@@ -6,6 +6,10 @@ _prepend_path() {
   esac
 }
 
+# Telemetry opt-outs
+export DO_NOT_TRACK=1
+export PIP_DISABLE_PIP_VERSION_CHECK=1
+
 # Homebrew
 _brew_bin=''
 for _candidate in \
@@ -85,3 +89,4 @@ export SUDO_EDITOR='vi'
 
 # https://www.freebsd.org/cgi/man.cgi?less(1)
 export LESS='--ignore-case --LINE-NUMBERS --RAW-CONTROL-CHARS'
+export LESSHISTFILE='-'
