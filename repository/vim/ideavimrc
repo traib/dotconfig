@@ -1,11 +1,14 @@
 " https://github.com/JetBrains/ideavim
-source ~/.vimrc
+silent! source ~/.vimrc
 
 " https://github.com/JetBrains/ideavim/wiki/set-commands
 set clipboard=ideaput
 set hlsearch
 set ignorecase
 set incsearch
+set matchpairs+=<:>
+set nrformats-=octal
+set scrolloff=5
 set selectmode=ideaselection
 set showcmd
 set showmode
@@ -30,6 +33,8 @@ Plug 'machakann/vim-highlightedyank'
 
 Plug 'michaeljsmith/vim-indent-object'
 
+Plug 'chrisbra/matchit'
+
 set mini-ai
 
 Plug 'dbakker/vim-paragraph-motion'
@@ -40,6 +45,11 @@ Plug 'tpope/vim-surround'
 
 Plug 'kana/vim-textobj-entire'
 
+Plug 'bronson/vim-visual-star-search'
+
+" https://github.com/JetBrains/ideavim/wiki/sethandler
+sethandler <C-l> n:vim
+nnoremap <silent> <C-l> :nohlsearch<CR>
+
 " https://github.com/JetBrains/ideavim?tab=readme-ov-file#executing-ide-actions
-map <Space> <Leader>
-map <Leader>d <Action>(Compare.SameVersion)
+nmap <Leader>d <Action>(Compare.SameVersion)

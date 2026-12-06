@@ -45,6 +45,7 @@
     "diffEditor.hideUnchangedRegions.enabled": true,
     "diffEditor.ignoreTrimWhitespace": false,
     "editor.cursorBlinking": "solid",
+    "editor.cursorSurroundingLines": 5,
     "editor.fontFamily": "Inconsolata, monospace",
     "editor.fontSize": 16,
     "editor.formatOnSave": true,
@@ -142,11 +143,24 @@
     "typescript.disableAutomaticTypeAcquisition": true,
     "update.mode": "default",
     "update.showReleaseNotes": false,
-    "vim.changeWordIncludesWhitespace": true,
+    "vim.argumentObjectClosingDelimiters": [
+        ")",
+        "]",
+        "}",
+        ">"
+    ],
+    "vim.argumentObjectOpeningDelimiters": [
+        "(",
+        "[",
+        "{",
+        "<"
+    ],
     "vim.highlightedyank.enable": true,
     "vim.hlsearch": true,
     "vim.ignorecase": true,
-    "vim.normalModeKeyBindings": [
+    "vim.joinspaces": false,
+    "vim.matchpairs": "(:),{:},[:],<:>",
+    "vim.normalModeKeyBindingsNonRecursive": [
         {
             "before": [
                 "u"
@@ -170,9 +184,21 @@
             "commands": [
                 ":nohl"
             ]
+        },
+        {
+            "before": [
+                "<leader>",
+                "d"
+            ],
+            "commands": [
+                "git.openChange"
+            ]
         }
     ],
+    "vim.replaceWithRegister": true,
     "vim.smartcase": true,
+    "vim.startofline": false,
+    "vim.targets.enable": true,
     "vim.visualstar": true,
     "vim.wrapscan": false,
     "window.restoreWindows": "folders",
