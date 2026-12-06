@@ -5,7 +5,9 @@
 [alias]
 	ad = add --patch
 	cm = commit --verbose
+	cm0 = "!f() { d=\"$(date -u +%Y-%m-%d) 00:00:00 +0000\"; GIT_AUTHOR_DATE=\"$d\" GIT_COMMITTER_DATE=\"$d\" git commit --verbose \"$@\"; }; f"
 	cma = commit --amend --verbose
+	cma0 = "!f() { d=\"$(date -u +%Y-%m-%d) 00:00:00 +0000\"; GIT_AUTHOR_DATE=\"$d\" GIT_COMMITTER_DATE=\"$d\" git commit --amend --date=\"$d\" --verbose \"$@\"; }; f"
 	df = diff
 	dfh = diff HEAD
 	lg = log --shortstat
@@ -35,6 +37,8 @@
 	prune = true
 [fsck]
 	zeroPaddedFilemode = warn
+[help]
+	autocorrect = prompt
 [init]
 	defaultBranch = master
 [log]
@@ -43,6 +47,8 @@
 	conflictstyle = zdiff3
 [pull]
 	rebase = true
+[push]
+	autoSetupRemote = true
 [rebase]
 	autoSquash = true
 	autoStash = true
