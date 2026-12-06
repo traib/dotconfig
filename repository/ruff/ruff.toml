@@ -1,5 +1,7 @@
+# https://docs.astral.sh/ruff/configuration/
 [lint]
 select = ["ALL"]
+# Avoid conflict with ruff format's trailing comma handling
 ignore = ["COM812"]
 
 [lint.pydocstyle]

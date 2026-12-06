@@ -1,4 +1,4 @@
-// Place your key bindings in this file to override the defaults
+// Cycle tabs in visual order with Ctrl+Tab / Ctrl+Shift+Tab instead of MRU order
 [
     {
         "key": "ctrl+tab",
@@ -9,11 +9,11 @@
         "command": "workbench.action.previousEditorInGroup"
     },
     {
-        "key": "ctrl+shift+tab",
-        "command": "-workbench.action.quickOpenLeastRecentlyUsedEditorInGroup"
-    },
-    {
         "key": "ctrl+tab",
         "command": "-workbench.action.quickOpenPreviousRecentlyUsedEditorInGroup"
+    },
+    {
+        "key": "ctrl+shift+tab",
+        "command": "-workbench.action.quickOpenLeastRecentlyUsedEditorInGroup"
     }
 ]

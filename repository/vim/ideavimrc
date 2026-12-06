@@ -23,6 +23,7 @@ set idearefactormode=keep
 
 " https://github.com/JetBrains/ideavim/wiki/IdeaVim-Plugins
 Plug 'vim-scripts/argtextobj.vim'
+" Keep (:) before <:> so comparison and shift operators don't break argument parsing
 let g:argtextobj_pairs="(:),[:],{:},<:>"
 
 Plug 'tpope/vim-commentary'
@@ -48,8 +49,10 @@ Plug 'kana/vim-textobj-entire'
 Plug 'bronson/vim-visual-star-search'
 
 " https://github.com/JetBrains/ideavim/wiki/sethandler
+" Clear search highlights with Ctrl+L in normal mode
 sethandler <C-l> n:vim
 nnoremap <silent> <C-l> :nohlsearch<CR>
 
 " https://github.com/JetBrains/ideavim?tab=readme-ov-file#executing-ide-actions
+" Diff current file against VCS
 nmap <Leader>d <Action>(Compare.SameVersion)

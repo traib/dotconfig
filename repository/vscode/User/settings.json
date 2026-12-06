@@ -4,8 +4,7 @@
             "source.fixAll.ruff": "explicit",
             "source.organizeImports.ruff": "explicit"
         },
-        "editor.defaultFormatter": "charliermarsh.ruff",
-        "editor.formatOnSave": true
+        "editor.defaultFormatter": "charliermarsh.ruff"
     },
     "chat.agent.enabled": false,
     "chat.agent.networkFilter": true,

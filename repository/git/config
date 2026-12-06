@@ -2,59 +2,89 @@
 [user]
 	name = traib
 	email = traib@users.noreply.github.com
+
 [alias]
 	ad = add --patch
-	cm = commit --verbose
-	cm0 = "!f() { d=\"$(date -u +%Y-%m-%d) 00:00:00 +0000\"; GIT_AUTHOR_DATE=\"$d\" GIT_COMMITTER_DATE=\"$d\" git commit --verbose \"$@\"; }; f"
-	cma = commit --amend --verbose
-	cma0 = "!f() { d=\"$(date -u +%Y-%m-%d) 00:00:00 +0000\"; GIT_AUTHOR_DATE=\"$d\" GIT_COMMITTER_DATE=\"$d\" git commit --amend --date=\"$d\" --verbose \"$@\"; }; f"
+	cm = commit
+	# Commit with today's 00:00:00 +0000 UTC timestamp; cd via GIT_PREFIX preserves relative pathspecs
+	cm0 = "!f() { \
+		cd -- \"${GIT_PREFIX:-.}\" && \
+		d=\"$(date -u +%Y-%m-%dT00:00:00Z)\" && \
+		GIT_COMMITTER_DATE=\"$d\" git commit --date=\"$d\" \"$@\"; \
+	}; f"
+	cma = commit --amend
+	# Amend preserving HEAD's AuthorDate and CommitDate truncated to 00:00:00 +0000 UTC
+	cma0 = "!f() { \
+		cd -- \"${GIT_PREFIX:-.}\" && \
+		adate=\"$(TZ=UTC git show -s --date=format-local:%Y-%m-%dT00:00:00Z --format=%ad HEAD)\" && \
+		cdate=\"$(TZ=UTC git show -s --date=format-local:%Y-%m-%dT00:00:00Z --format=%cd HEAD)\" && \
+		GIT_COMMITTER_DATE=\"$cdate\" git commit --amend --date=\"$adate\" \"$@\"; \
+	}; f"
 	df = diff
 	dfh = diff HEAD
 	lg = log --shortstat
 	lgf = log --shortstat --pretty=fuller
 	lgr = log --pretty=reference
 	rb = rebase
-	rbi = rebase --interactive
 	rba = rebase --abort
 	rbc = rebase --continue
+	rbi = rebase --interactive
 	rs = restore --patch
 	rss = restore --patch --staged
 	st = status
+
 [branch]
 	sort = -committerdate
+
 [color]
 	ui = auto
+
 [commit]
 	verbose = true
+
 [core]
 	autocrlf = input
 	eol = lf
+
 [diff]
 	algorithm = histogram
 	colorMoved = plain
 	mnemonicPrefix = true
+
 [fetch]
 	prune = true
+
+# Avoid rejecting legacy repos with zero-padded octal filemodes under transfer.fsckObjects
 [fsck]
 	zeroPaddedFilemode = warn
+
 [help]
 	autocorrect = prompt
+
 [init]
 	defaultBranch = master
+
 [log]
 	date = iso
+
 [merge]
 	conflictstyle = zdiff3
+
 [pull]
 	rebase = true
+
 [push]
 	autoSetupRemote = true
+
 [rebase]
 	autoSquash = true
 	autoStash = true
+
 [rerere]
 	enabled = true
+
 [tag]
 	sort = version:refname
+
 [transfer]
 	fsckObjects = true
