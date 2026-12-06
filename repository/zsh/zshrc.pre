@@ -1,6 +1,18 @@
+# Source shared POSIX environment before grml loads
 if [[ -r "${HOME}/.profile" ]]; then
   emulate sh -c 'source "${HOME}/.profile"'
 fi
 
-# No apt-specific short aliases, e.g. ag, agi, ati etc.
+# Add Homebrew zsh completions natively before grml runs compinit
+if [[ -n "${HOMEBREW_PREFIX-}" && -d "${HOMEBREW_PREFIX}/share/zsh/site-functions" ]]; then
+  fpath=("${HOMEBREW_PREFIX}/share/zsh/site-functions" $fpath)
+fi
+
+# Disable grml's apt-specific short aliases (ag, agi, ati, etc.)
 GRML_NO_APT_ALIASES=1
+
+# Use the two-line grml-large prompt theme directly
+GRMLPROMPT=1
+
+# Keep ~/.profile PATH precedence ahead of macOS /usr/libexec/path_helper
+NOPATHHELPER=1

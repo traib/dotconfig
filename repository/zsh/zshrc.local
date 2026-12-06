@@ -1,48 +1,33 @@
-# Prompt
-prompt grml-large
-
 # Assume xterm supports 256 colors
-[[ -n "$DISPLAY" && "$TERM" == "xterm" ]] && export TERM=xterm-256color
+if [[ -n "${DISPLAY-}" && "${TERM-}" == "xterm" ]]; then
+  export TERM=xterm-256color
+fi
 
-# Disable START/STOP output control, to free up C-s for forward history search
+# Disable START/STOP flow control to free up Ctrl+S for forward history search
 if [[ -t 0 ]]; then
   stty -ixon
 fi
 
-# vi mode
+# Vi mode with a 10ms Escape delay (matches inputrc keyseq-timeout 10)
 bindkey -v
 export KEYTIMEOUT=1
 
-# Different cursor shapes for each vi mode (matches inputrc)
-_set_cursor_shape() {
-  [[ -t 1 ]] || return 0
-  if [[ "${TERM}" == "linux" ]]; then
-    case "${1}" in
-      block) printf '\e[?8c' ;;
-      beam)  printf '\e[?0c' ;;
-    esac
-  else
-    case "${1}" in
-      block) printf '\e[2 q' ;;
-      beam)  printf '\e[6 q' ;;
-    esac
-  fi
-}
-zle-keymap-select() {
-  case "${KEYMAP}" in
-    vicmd) _set_cursor_shape block ;;
-    *)     _set_cursor_shape beam ;;
-  esac
-}
-zle-line-init() {
-  _set_cursor_shape beam
-}
-zle -N zle-keymap-select
-zle -N zle-line-init
+# Prefix history search with Up/Down in normal (\e[) and application (\eO) cursor modes
+autoload -Uz up-line-or-beginning-search down-line-or-beginning-search
+zle -N up-line-or-beginning-search
+zle -N down-line-or-beginning-search
+for _keymap in viins vicmd; do
+  bindkey -M "${_keymap}" '\e[A' up-line-or-beginning-search
+  bindkey -M "${_keymap}" '\e[B' down-line-or-beginning-search
+  bindkey -M "${_keymap}" '\eOA' up-line-or-beginning-search
+  bindkey -M "${_keymap}" '\eOB' down-line-or-beginning-search
+done
+unset _keymap
 
 # https://zsh.sourceforge.io/Doc/Release/Options.html
-HISTSIZE=100000
-SAVEHIST=100000
+# Effectively unlimited; Zsh has no sentinel value for unlimited history
+HISTSIZE=1000000000
+SAVEHIST=1000000000
 setopt HIST_FIND_NO_DUPS
 setopt HIST_IGNORE_ALL_DUPS
 setopt HIST_REDUCE_BLANKS

@@ -1,33 +1,27 @@
 $include /etc/inputrc
 
-# Vi FTW
+# Vi mode with a 10ms Escape delay (matches zsh KEYTIMEOUT=1)
 set editing-mode vi
 set keyseq-timeout 10
 
-# Different cursor shapes for each mode
-set show-mode-in-prompt on
-$if term=linux
-    set vi-cmd-mode-string \1\e[?8c\2
-    set vi-ins-mode-string \1\e[?0c\2
-$else
-    set vi-cmd-mode-string \1\e[2 q\2
-    set vi-ins-mode-string \1\e[6 q\2
-$endif
-
-# Move between words with Ctrl+Left and Ctrl+Right,
-# History search with Up and Down arrow keys
+# Word navigation with Ctrl+Left/Right and prefix history search with Up/Down
+# (both normal CSI \e[ and application SS3 \eO cursor key modes)
 $if mode=vi
-    set keymap vi-command
-    "\e[1;5D": backward-word
-    "\e[1;5C": forward-word
-    "\e[A": history-search-backward
-    "\e[B": history-search-forward
+  set keymap vi-command
+  "\e[1;5D": backward-word
+  "\e[1;5C": forward-word
+  "\e[A": history-search-backward
+  "\e[B": history-search-forward
+  "\eOA": history-search-backward
+  "\eOB": history-search-forward
 
-    set keymap vi-insert
-    "\e[1;5D": backward-word
-    "\e[1;5C": forward-word
-    "\e[A": history-search-backward
-    "\e[B": history-search-forward
+  set keymap vi-insert
+  "\e[1;5D": backward-word
+  "\e[1;5C": forward-word
+  "\e[A": history-search-backward
+  "\e[B": history-search-forward
+  "\eOA": history-search-backward
+  "\eOB": history-search-forward
 $endif
 
 # Completion

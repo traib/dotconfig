@@ -1,11 +1,17 @@
-if [ -r "${HOME}/.profile" ]
-then
+# Load shared POSIX environment first so non-interactive login shells (bash -l -c) get PATH and env vars
+if [ -r "${HOME}/.profile" ]; then
   source "${HOME}/.profile"
 fi
 
+# Skip interactive settings when sourced by a non-interactive shell
+case $- in
+  *i*) ;;
+  *) return ;;
+esac
+
 # https://www.gnu.org/software/bash/manual/html_node/The-Shopt-Builtin.html
-if [ "${BASH_VERSINFO[0]:-0}" -ge 4 ]
-then
+# checkjobs was added in Bash 4.0 (macOS ships Bash 3.2)
+if [ "${BASH_VERSINFO[0]:-0}" -ge 4 ]; then
   shopt -s checkjobs
 fi
 shopt -s checkwinsize
@@ -14,9 +20,10 @@ shopt -s failglob
 shopt -s histappend
 
 # https://www.gnu.org/software/bash/manual/html_node/Bash-Variables.html
+# Empty HISTSIZE/HISTFILESIZE = unlimited in Bash 3.2+ and 4.3+/5.x (-1 truncates to 0 on Bash 3.2)
 HISTCONTROL=ignoreboth:erasedups
-HISTFILESIZE=-1
+HISTFILESIZE=
 HISTIGNORE='bg:clear:fg:history:la:ll:ls:pwd:reset'
-HISTSIZE=-1
+HISTSIZE=
 HISTTIMEFORMAT='%F %T %z: '
 PROMPT_COMMAND='history -a'

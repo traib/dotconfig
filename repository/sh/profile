@@ -1,85 +1,51 @@
-_prepend_path() {
-  [ -d "${1}" ] || return 0
-  case ":${PATH}:" in
-    *":${1}:"*) ;;
-    *) export PATH="${1}:${PATH}" ;;
-  esac
-}
-
 # Telemetry opt-outs
 export DO_NOT_TRACK=1
 export PIP_DISABLE_PIP_VERSION_CHECK=1
+export REDGATE_DISABLE_TELEMETRY=1
 
 # Homebrew
-_brew_bin=''
-for _candidate in \
-  '/opt/homebrew/bin/brew' \
-  '/usr/local/bin/brew' \
-  '/home/linuxbrew/.linuxbrew/bin/brew' \
-  "${HOME}/.linuxbrew/bin/brew"
-do
-  if [ -x "${_candidate}" ]
-  then
-    _brew_bin="${_candidate}"
+for _brew in /opt/homebrew/bin/brew /usr/local/bin/brew; do
+  if [ -x "${_brew}" ]; then
+    export HOMEBREW_CASK_OPTS='--require-sha'
+    export HOMEBREW_NO_ANALYTICS=1
+    export HOMEBREW_NO_ASK=1
+    export HOMEBREW_NO_INSECURE_REDIRECT=1
+    export HOMEBREW_UPGRADE_GREEDY=1
+    # Avoid re-running brew shellenv in nested shells while staying ahead of macOS path_helper
+    if [ -z "${HOMEBREW_PREFIX-}" ]; then
+      eval "$("${_brew}" shellenv sh)"
+    else
+      export PATH="${HOMEBREW_PREFIX}/bin:${HOMEBREW_PREFIX}/sbin${PATH:+:${PATH}}"
+    fi
     break
   fi
 done
-if [ -z "${_brew_bin}" ]
-then
-  _brew_bin="$(command -v brew 2>/dev/null)"
-fi
-if [ -n "${_brew_bin}" ] && [ -x "${_brew_bin}" ]
-then
-  export HOMEBREW_NO_ANALYTICS=1
-  export HOMEBREW_NO_ASK=1
-  export HOMEBREW_NO_INSECURE_REDIRECT=1
-  export HOMEBREW_UPGRADE_GREEDY=1
-  export HOMEBREW_CASK_OPTS='--require-sha'
-  case ":${PATH}:" in
-    *":${HOMEBREW_PREFIX:-/nonexistent}/bin:"*) ;;
-    *) eval "$("${_brew_bin}" shellenv)" ;;
-  esac
-fi
-unset _brew_bin _candidate
-
-# Flyway
-if command -v flyway >/dev/null 2>&1
-then
-  export REDGATE_DISABLE_TELEMETRY=1
-fi
+unset _brew
 
 # Go
-if command -v go >/dev/null 2>&1
-then
+if command -v go >/dev/null 2>&1; then
   export GOPATH="${HOME}/.go"
-  _prepend_path "${GOPATH}/bin"
+  export PATH="${GOPATH}/bin${PATH:+:${PATH}}"
 fi
 
-# Homebrew keg-only tools (all Homebrew prefixes symlink formulas under $HOMEBREW_PREFIX/opt)
-if [ -n "${HOMEBREW_PREFIX-}" ]
-then
-  _prepend_path "${HOMEBREW_PREFIX}/opt/make/libexec/gnubin"
-
-  if [ -d "${HOMEBREW_PREFIX}/opt/python@3/libexec/bin" ]
-  then
-    _prepend_path "${HOMEBREW_PREFIX}/opt/python@3/libexec/bin"
-  else
-    _py_dir="$(find "${HOMEBREW_PREFIX}/opt" -maxdepth 1 -name 'python@3.*' 2>/dev/null | sort -V | tail -n 1)"
-    if [ -n "${_py_dir}" ]
-    then
-      _prepend_path "${_py_dir}/libexec/bin"
-    fi
-    unset _py_dir
-  fi
-
-  _prepend_path "${HOMEBREW_PREFIX}/opt/rustup/bin"
+# Make (Homebrew keg-only GNU make)
+if [ -n "${HOMEBREW_PREFIX-}" ] && [ -d "${HOMEBREW_PREFIX}/opt/make/libexec/gnubin" ]; then
+  export PATH="${HOMEBREW_PREFIX}/opt/make/libexec/gnubin${PATH:+:${PATH}}"
 fi
 
-unset -f _prepend_path
+# Python (Homebrew unversioned python/python3 shims)
+if [ -n "${HOMEBREW_PREFIX-}" ] && [ -d "${HOMEBREW_PREFIX}/opt/python@3/libexec/bin" ]; then
+  export PATH="${HOMEBREW_PREFIX}/opt/python@3/libexec/bin${PATH:+:${PATH}}"
+fi
 
-# Use VSCode as the default text editor when available, except for sudoedit
-if command -v code >/dev/null 2>&1
-then
+# Rustup (Homebrew keg-only toolchain manager)
+if [ -n "${HOMEBREW_PREFIX-}" ] && [ -d "${HOMEBREW_PREFIX}/opt/rustup/bin" ]; then
+  export PATH="${HOMEBREW_PREFIX}/opt/rustup/bin${PATH:+:${PATH}}"
+fi
+
+# Use VSCode locally or in VSCode Remote SSH; fall back to vi over plain SSH and sudoedit
+if command -v code >/dev/null 2>&1 \
+  && { [ -n "${VSCODE_IPC_HOOK_CLI-}" ] || [ -z "${SSH_CONNECTION-}" ]; }; then
   export VISUAL='code --new-window --wait'
 else
   export VISUAL='vi'
@@ -89,4 +55,5 @@ export SUDO_EDITOR='vi'
 
 # https://www.freebsd.org/cgi/man.cgi?less(1)
 export LESS='--ignore-case --LINE-NUMBERS --RAW-CONTROL-CHARS'
+# Disable ~/.lesshst history file
 export LESSHISTFILE='-'

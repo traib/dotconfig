@@ -1,4 +1,4 @@
-if [ -r "${HOME}/.bashrc" ]
-then
+# Share one configuration between login and non-login interactive Bash shells
+if [ -r "${HOME}/.bashrc" ]; then
   source "${HOME}/.bashrc"
 fi
