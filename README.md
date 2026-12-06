@@ -1,43 +1,85 @@
 # dotconfig
 
-### Installation
+Cross-platform dotfiles and privacy-hardened editor, shell, and tool configurations.
 
-Sets up symlinks. Overwrites existing files, including copies.
+Requires **Python 3.9+** (standard library only; use `py` or `python` instead of `python3` on Windows).
 
-    python settings.py install
+## Installation
 
-Sets up copies. Overwrites existing files, including symlinks.
+Install all categories for the current OS using symlinks (overwrites existing files and copies):
 
-    python settings.py install --cp
+```sh
+python3 settings.py install
+```
 
-Categories of settings can be selected individually.
-They are set up in topological order, recursively installing their dependencies.
+Install copies instead of symlinks (overwrites existing files and symlinks):
 
-    python settings.py install zsh vscode
+```sh
+python3 settings.py install --cp
+```
 
-Dry-run is supported.
+Install specific categories (prerequisites are resolved automatically in topological order):
 
-    python settings.py install --dry-run
+```sh
+python3 settings.py install zsh vscode
+```
 
-All flags can be mixed and matched.
+Preview changes without modifying disk (flags can be combined freely):
 
-    python settings.py install --dry-run zsh
+```sh
+python3 settings.py install --dry-run
+python3 settings.py install --dry-run --cp zsh
+```
 
+## Diff
 
-### Diff
+Compare repository files against live installed destinations before overwriting:
 
-It's useful to diff all settings before installation on a new system,
-since it overwrites all matching files.
+```sh
+python3 settings.py diff
+python3 settings.py diff vscode git
+```
 
-    python settings.py diff
+## Categories
 
+| Category | Platforms | Contents |
+| --- | --- | --- |
+| `bash` | Linux, macOS, Windows | `~/.bash_profile`, `~/.bashrc` (requires `sh`) |
+| `brew` | macOS | `~/.Brewfile` + `brew bundle upgrade --global` |
+| `git` | Linux, macOS, Windows | `~/.gitconfig` |
+| `go` | Linux, macOS, Windows | Go telemetry opt-out (`mode = off`) |
+| `redhat` | Linux, macOS, Windows | Quarkus analytics opt-out |
+| `ruff` | Linux, macOS, Windows | Global `ruff.toml` (`select = ["ALL"]`, Google docstrings) |
+| `sh` | Linux, macOS, Windows | `~/.inputrc`, `~/.profile` |
+| `vim` | Linux, macOS, Windows | `~/.vimrc` (upstream `defaults.vim`), `~/.ideavimrc` |
+| `vscode` | Linux, macOS, Windows | `Code/User/` (`settings.json`, `keybindings.json`), `~/.vscode/argv.json` |
+| `zsh` | Linux, macOS | `~/.zshrc.pre`, `~/.zshrc` (grml), `~/.zshrc.local` (requires `sh`) |
 
-#### Brewfile needs to be updated manually
+## Updating Brewfile
 
-If symlinked
+If `~/.Brewfile` is symlinked:
 
-    brew bundle dump --force --global
+```sh
+brew bundle dump --force --global
+```
 
-If not
+Otherwise:
 
-    brew bundle dump --force --file=brew/Brewfile
+```sh
+brew bundle dump --force --file=repository/brew/Brewfile
+```
+
+## Development
+
+Run the test suite:
+
+```sh
+python3 -m unittest -v
+```
+
+Check linting and formatting with Ruff:
+
+```sh
+ruff check .
+ruff format --check .
+```
