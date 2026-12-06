@@ -29,26 +29,34 @@ class _FakeTTY(io.StringIO):
         return True
 
 
-def _plain_console() -> tuple[settings.Console, io.StringIO, io.StringIO]:
+def _plain_console() -> tuple[settings.Console, io.StringIO]:
     stdout = io.StringIO()
-    stderr = io.StringIO()
     console = settings.Console(
         stdout=stdout,
-        stderr=stderr,
         style=settings.Style(enabled=False),
     )
-    return (console, stdout, stderr)
+    return (console, stdout)
 
 
 class TestRepositoryPaths(unittest.TestCase):
     """Tests for cross-platform path resolution and category definitions."""
 
     def test_all_repository_sources_exist(self) -> None:
-        """Every declared repository location should exist on disk."""
+        """Every tracked repository location should exist on disk."""
         for category in repository.Category:
             self.assertIn(category, repository.CATEGORY_DESCRIPTIONS)
+            generated = category.generated_paths
+            location_paths = {
+                location.inside_repository() for location in category.locations
+            }
+            self.assertTrue(
+                generated.issubset(location_paths),
+                f"Generated paths not in locations for {category.name}: {generated}",
+            )
             for location in category.locations:
                 src = location.inside_repository()
+                if src in generated:
+                    continue
                 self.assertTrue(
                     src.exists(),
                     f"Missing repository path for {category.name}: {src}",
@@ -163,6 +171,16 @@ class TestRepositoryPaths(unittest.TestCase):
             self.assertEqual(
                 vscode_user.outside_repository(repository.Platform.LINUX),
                 home / ".config/Code/User",
+            )
+
+        literal_dollar_xdg = str(home / "$LITERAL_VAR")
+        with mock.patch.dict(
+            os.environ,
+            {"XDG_CONFIG_HOME": literal_dollar_xdg, "LITERAL_VAR": "expanded"},
+        ):
+            self.assertEqual(
+                ruff_cfg.outside_repository(repository.Platform.LINUX),
+                pathlib.Path(literal_dollar_xdg) / "ruff/ruff.toml",
             )
 
     def test_windows_path_templates_and_platform_guards(self) -> None:
@@ -286,6 +304,20 @@ class TestSettingsLogic(unittest.TestCase):
                 ],
             )
 
+            missing = src / "does-not-exist"
+            with self.assertRaises(FileNotFoundError):
+                list(settings.iter_location_paths(missing, dst / "missing"))
+            self.assertEqual(
+                list(
+                    settings.iter_location_paths(
+                        missing,
+                        dst / "missing",
+                        allow_missing=True,
+                    ),
+                ),
+                [settings.FileMapping(missing, dst / "missing")],
+            )
+
     def test_open_or_empty_handles_missing_and_non_utf8(self) -> None:
         """Diff reading should handle missing targets and invalid UTF-8 bytes."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -314,42 +346,75 @@ class TestSettingsLogic(unittest.TestCase):
             )
 
     def test_symlink_force_and_cp_force_atomic_replace(self) -> None:
-        """InstallMode should atomically replace files, symlinks, and broken links."""
+        """InstallMode should atomically replace in dst.parent and clean up."""
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            tmp_repo = root / "repo"
-            tmp_repo.mkdir()
-            src = tmp_repo / "sample.cfg"
+            src_dir = root / "repo"
+            dst_dir = root / "live"
+            src_dir.mkdir()
+            dst_dir.mkdir()
+            src = src_dir / "sample.cfg"
             src.write_text("managed\n", encoding="utf-8")
-            dst = root / "live.cfg"
+            dst = dst_dir / "live.cfg"
             mapping = settings.FileMapping(src=src, dst=dst)
 
-            with mock.patch.object(repository, "REPOSITORY", tmp_repo):
-                # Fresh symlink
-                settings.InstallMode.SYMLINK.apply(mapping)
-                self.assertTrue(dst.is_symlink())
-                self.assertEqual(dst.resolve(), src.resolve())
+            # Fresh symlink
+            settings.InstallMode.SYMLINK.apply(mapping)
+            self.assertTrue(dst.is_symlink())
+            self.assertEqual(dst.resolve(), src.resolve())
+            self.assertEqual(list(dst_dir.glob(".dotconfig-*")), [])
 
-                # Replace symlink with copy (must not modify src)
-                settings.InstallMode.COPY.apply(mapping)
-                self.assertFalse(dst.is_symlink())
-                self.assertEqual(dst.read_text(encoding="utf-8"), "managed\n")
+            # Replace symlink with copy (must not modify src)
+            settings.InstallMode.COPY.apply(mapping)
+            self.assertFalse(dst.is_symlink())
+            self.assertEqual(dst.read_text(encoding="utf-8"), "managed\n")
 
-                # Replace existing regular file with symlink
-                dst.write_text("stale\n", encoding="utf-8")
-                settings.InstallMode.SYMLINK.apply(mapping)
-                self.assertTrue(dst.is_symlink())
-                self.assertEqual(dst.read_text(encoding="utf-8"), "managed\n")
+            # Replace existing regular file with symlink
+            dst.write_text("stale\n", encoding="utf-8")
+            settings.InstallMode.SYMLINK.apply(mapping)
+            self.assertTrue(dst.is_symlink())
+            self.assertEqual(dst.read_text(encoding="utf-8"), "managed\n")
 
-                # Replace broken symlink with copy
-                dst.unlink()
-                dst.symlink_to(root / "does-not-exist")
-                settings.InstallMode.COPY.apply(mapping)
-                self.assertFalse(dst.is_symlink())
-                self.assertEqual(dst.read_text(encoding="utf-8"), "managed\n")
+            # Replace broken symlink with copy
+            dst.unlink()
+            dst.symlink_to(root / "does-not-exist")
+            settings.InstallMode.COPY.apply(mapping)
+            self.assertFalse(dst.is_symlink())
+            self.assertEqual(dst.read_text(encoding="utf-8"), "managed\n")
+
+            # Copy follows a symlinked source rather than copying a symlink
+            src_link = src_dir / "link.cfg"
+            src_link.symlink_to(src)
+            settings.InstallMode.COPY.apply(settings.FileMapping(src=src_link, dst=dst))
+            self.assertFalse(dst.is_symlink())
+            self.assertEqual(dst.read_text(encoding="utf-8"), "managed\n")
+
+            # Failed replace cleans up temporary staging directory in dst.parent
+            blocking_dir = dst_dir / "as-dir"
+            blocking_dir.mkdir()
+            with self.assertRaises(IsADirectoryError):
+                settings.InstallMode.COPY.apply(
+                    settings.FileMapping(src=src, dst=blocking_dir),
+                )
+            self.assertEqual(list(dst_dir.glob(".dotconfig-*")), [])
+
+    def test_run_commands_invokes_subprocess_run(self) -> None:
+        """Hook commands should run via subprocess.run unless dry_run is True."""
+        cmd = repository.Command.of("echo", "hello")
+        console, stdout = _plain_console()
+
+        with mock.patch("subprocess.run") as mock_run:
+            count = settings.run_commands((cmd,), dry_run=True, console=console)
+            self.assertEqual(count, 1)
+            mock_run.assert_not_called()
+
+            count = settings.run_commands((cmd,), dry_run=False, console=console)
+            self.assertEqual(count, 1)
+            mock_run.assert_called_once_with(cmd.on_current_platform(), check=True)
+        self.assertIn("run ", stdout.getvalue())
 
     def test_compute_file_diff_and_diff_rendering(self) -> None:
-        """Diff computation and CLI rendering should handle clean and changed files."""
+        """Diff computation and CLI rendering should handle clean, changed, and skip."""
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             src = root / "src.txt"
@@ -367,30 +432,104 @@ class TestSettingsLogic(unittest.TestCase):
             self.assertTrue(any("-line1" in line for line in file_diff.lines))
             self.assertTrue(any("+line2" in line for line in file_diff.lines))
 
-            clean_console, clean_out, _ = _plain_console()
-            with mock.patch.object(settings, "compute_category_diffs", return_value=()):
+            clean_console, clean_out = _plain_console()
+            with mock.patch.object(
+                settings,
+                "compute_category_diffs",
+                return_value=settings.CategoryDiffs(),
+            ):
                 settings.diff(
                     settings.DiffOptions(categories=(repository.Category.GIT,)),
                     console=clean_console,
                 )
             self.assertIn("No differences found.", clean_out.getvalue())
 
-            changed_console, changed_out, _ = _plain_console()
+            skipped_mapping = settings.FileMapping(
+                src=repository.REPOSITORY / "vim/vimrc",
+                dst=pathlib.Path.home() / ".vimrc",
+            )
+            changed_console, changed_out = _plain_console()
             with mock.patch.object(
                 settings,
                 "compute_category_diffs",
-                return_value=(file_diff,),
+                return_value=settings.CategoryDiffs(
+                    diffs=(file_diff,),
+                    skipped=(skipped_mapping,),
+                ),
             ):
                 settings.diff(
-                    settings.DiffOptions(categories=(repository.Category.GIT,)),
+                    settings.DiffOptions(categories=(repository.Category.VIM,)),
                     console=changed_console,
                 )
             rendered = changed_out.getvalue()
-            self.assertIn("==> git", rendered)
+            self.assertIn("==> vim", rendered)
+            self.assertIn("skip  vim/vimrc (not fetched yet)", rendered)
             self.assertIn("diff  ", rendered)
             self.assertIn("-line1", rendered)
             self.assertIn("+line2", rendered)
-            self.assertIn("Found differences in 1 file across 1 category.", rendered)
+            self.assertIn(
+                "Found differences in 1 file across 1 category "
+                "(1 unfetched file skipped).",
+                rendered,
+            )
+
+    def test_fresh_clone_generated_paths_handling(self) -> None:
+        """Unfetched generated files should preview in dry-run and skip in diff."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            fake_repo = root / "repo"
+            fake_home = root / "home"
+            (fake_repo / "vim").mkdir(parents=True)
+            fake_home.mkdir()
+            (fake_repo / "vim/ideavimrc").write_text("set hlsearch\n", encoding="utf-8")
+            fake_cmd = repository.curl_https(
+                "https://example.com/defaults.vim",
+                fake_repo / "vim/vimrc",
+            )
+            fake_desc = repository.CategoryDescription(
+                before_install=(fake_cmd,),
+                locations=repository.Category.VIM.locations,
+            )
+
+            with contextlib.ExitStack() as stack:
+                stack.enter_context(
+                    mock.patch.dict(os.environ, {"HOME": str(fake_home)}),
+                )
+                stack.enter_context(
+                    mock.patch.object(repository, "REPOSITORY", fake_repo),
+                )
+                stack.enter_context(
+                    mock.patch.object(
+                        repository.Category,
+                        "description",
+                        new_callable=mock.PropertyMock,
+                        return_value=fake_desc,
+                    ),
+                )
+                dry_mappings = list(
+                    settings.iter_category_paths(
+                        repository.Category.VIM,
+                        allow_missing_generated=True,
+                    ),
+                )
+                self.assertEqual(
+                    [mapping.src for mapping in dry_mappings],
+                    [fake_repo / "vim/vimrc", fake_repo / "vim/ideavimrc"],
+                )
+
+                with self.assertRaises(FileNotFoundError):
+                    list(
+                        settings.iter_category_paths(
+                            repository.Category.VIM,
+                            allow_missing_generated=False,
+                        ),
+                    )
+
+                diffs = settings.compute_category_diffs(repository.Category.VIM)
+                self.assertEqual(
+                    [mapping.src for mapping in diffs.skipped],
+                    [fake_repo / "vim/vimrc"],
+                )
 
     def test_parse_args(self) -> None:
         """CLI parser should return typed option objects and reject bad names."""
@@ -460,7 +599,7 @@ class TestSettingsLogic(unittest.TestCase):
         with mock.patch.dict(os.environ, {"NO_COLOR": "1"}):
             self.assertFalse(settings.Style.for_stream(fake_tty).enabled)
 
-        console, stdout, _ = _plain_console()
+        console, stdout = _plain_console()
         settings.install(
             settings.InstallOptions(
                 categories=(repository.Category.GIT,),
@@ -539,6 +678,34 @@ class TestConfigInvariants(unittest.TestCase):
             ).read_text(encoding="utf-8"),
         )
         self.assertIs(quarkus["disabled"], expr2=True)
+
+    def test_shell_and_git_regression_invariants(self) -> None:
+        """Shell and Git configs should preserve key bug-fix invariants."""
+        zshrc_pre = (repository.REPOSITORY / "zsh/zshrc.pre").read_text(
+            encoding="utf-8",
+        )
+        self.assertIn("GRMLPROMPT=1", zshrc_pre)
+        self.assertIn("NOPATHHELPER=1", zshrc_pre)
+
+        zshrc_local = (repository.REPOSITORY / "zsh/zshrc.local").read_text(
+            encoding="utf-8",
+        )
+        self.assertNotIn("zle-line-init", zshrc_local)
+        self.assertNotIn("zle-keymap-select", zshrc_local)
+        self.assertIn("up-line-or-beginning-search", zshrc_local)
+        self.assertIn("down-line-or-beginning-search", zshrc_local)
+
+        inputrc = (repository.REPOSITORY / "sh/inputrc").read_text(encoding="utf-8")
+        self.assertNotIn("show-mode-in-prompt", inputrc)
+        self.assertIn(r'"\e[A": history-search-backward', inputrc)
+        self.assertIn(r'"\eOA": history-search-backward', inputrc)
+
+        bashrc = (repository.REPOSITORY / "bash/bashrc").read_text(encoding="utf-8")
+        self.assertIn("\nHISTSIZE=\n", bashrc)
+        self.assertIn("\nHISTFILESIZE=\n", bashrc)
+
+        git_config = (repository.REPOSITORY / "git/config").read_text(encoding="utf-8")
+        self.assertIn("GIT_PREFIX", git_config)
 
 
 if __name__ == "__main__":

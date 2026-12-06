@@ -10,6 +10,7 @@ import contextlib
 import dataclasses
 import difflib
 import enum
+import errno
 import graphlib
 import io
 import os
@@ -94,6 +95,14 @@ class FileDiff:
 
 
 @dataclasses.dataclass(frozen=True)
+class CategoryDiffs:
+    """Computed diffs and unfetched generated mappings for a category."""
+
+    diffs: tuple[FileDiff, ...] = ()
+    skipped: tuple[FileMapping, ...] = ()
+
+
+@dataclasses.dataclass(frozen=True)
 class InstallOptions:
     """Parsed arguments for the install subcommand."""
 
@@ -156,28 +165,22 @@ class Style:
 
 @dataclasses.dataclass(frozen=True)
 class Console:
-    """Terminal output writer combining output streams and ANSI styling."""
+    """Terminal output writer combining output stream and ANSI styling."""
 
     stdout: TextIO
-    stderr: TextIO
     style: Style
 
     @classmethod
     def default(cls) -> Console:
-        """Create a Console bound to stdio with auto-detected TTY styling."""
+        """Create a Console bound to stdout with auto-detected TTY styling."""
         return cls(
             stdout=sys.stdout,
-            stderr=sys.stderr,
             style=Style.for_stream(sys.stdout),
         )
 
     def line(self, text: str = "") -> None:
         """Write a line to stdout."""
         self.stdout.write(f"{text}\n")
-
-    def error(self, text: str) -> None:
-        """Write a line to stderr."""
-        self.stderr.write(f"{text}\n")
 
     def category_header(self, category: repository.Category) -> None:
         """Write a formatted section header for the given category."""
@@ -291,11 +294,14 @@ def mkparents(path: pathlib.Path) -> None:
 def iter_location_paths(
     src: pathlib.Path,
     dst: pathlib.Path,
+    *,
+    allow_missing: bool = False,
 ) -> Iterator[FileMapping]:
     """Yield sorted FileMapping pairs, skipping macOS clutter and caches."""
     if src.is_file():
         yield FileMapping(src=src, dst=dst)
-    elif src.is_dir():
+        return
+    if src.is_dir():
         for dirpath, dirnames, filenames in os.walk(src):
             dirnames[:] = sorted(
                 dirname for dirname in dirnames if dirname not in IGNORED_DIRNAMES
@@ -306,19 +312,31 @@ def iter_location_paths(
                     continue
                 rel = dir_path.relative_to(src).joinpath(filename)
                 yield FileMapping(src=src.joinpath(rel), dst=dst.joinpath(rel))
+        return
+    if allow_missing:
+        yield FileMapping(src=src, dst=dst)
+        return
+    raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), os.fspath(src))
 
 
 def iter_category_paths(
     category: repository.Category,
     target_platform: repository.Platform | None = None,
+    *,
+    allow_missing_generated: bool = False,
 ) -> Iterator[FileMapping]:
     """Yield all active FileMapping pairs for a category."""
+    generated = category.generated_paths
     for location in category.locations:
         src = location.inside_repository()
         dst = location.outside_repository(target_platform)
         if dst is None:
             continue
-        yield from iter_location_paths(src, dst)
+        yield from iter_location_paths(
+            src,
+            dst,
+            allow_missing=allow_missing_generated and src in generated,
+        )
 
 
 def compute_file_diff(mapping: FileMapping) -> FileDiff | None:
@@ -339,23 +357,32 @@ def compute_file_diff(mapping: FileMapping) -> FileDiff | None:
 def compute_category_diffs(
     category: repository.Category,
     target_platform: repository.Platform | None = None,
-) -> tuple[FileDiff, ...]:
-    """Compute all non-empty file diffs for a category."""
+) -> CategoryDiffs:
+    """Compute all non-empty file diffs and unfetched generated skips."""
     diffs: list[FileDiff] = []
-    for mapping in iter_category_paths(category, target_platform):
+    skipped: list[FileMapping] = []
+    for mapping in iter_category_paths(
+        category,
+        target_platform,
+        allow_missing_generated=True,
+    ):
+        if not mapping.src.exists():
+            skipped.append(mapping)
+            continue
         file_diff = compute_file_diff(mapping)
         if file_diff is not None:
             diffs.append(file_diff)
-    return tuple(diffs)
+    return CategoryDiffs(diffs=tuple(diffs), skipped=tuple(skipped))
 
 
 def _atomic_replace(
     dst: pathlib.Path,
     populate: Callable[[pathlib.Path], object],
 ) -> None:
-    tmp_root = repository.REPOSITORY.joinpath("tmp")
-    tmp_root.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=tmp_root) as tmp_dir:
+    with tempfile.TemporaryDirectory(
+        dir=dst.parent,
+        prefix=".dotconfig-",
+    ) as tmp_dir:
         staged = pathlib.Path(tmp_dir).joinpath("staged")
         populate(staged)
         staged.replace(dst)
@@ -374,7 +401,7 @@ def cp_force(src: pathlib.Path, dst: pathlib.Path) -> None:
     """Atomically replace dst with a copy of src."""
 
     def _copy_file(staged: pathlib.Path) -> None:
-        shutil.copyfile(src, staged, follow_symlinks=False)
+        shutil.copyfile(src, staged)
 
     _atomic_replace(dst, _copy_file)
 
@@ -389,23 +416,8 @@ def run_commands(
     for command in commands:
         resolved = command.on_current_platform()
         console.line(f"  {console.style.yellow('run ')}  {shlex.join(resolved)}")
-
-        if dry_run:
-            continue
-
-        try:
-            output = subprocess.check_output(  # noqa: S603
-                resolved,
-                stderr=subprocess.STDOUT,
-                text=True,
-            )
-        except subprocess.CalledProcessError as exc:
-            if exc.output:
-                console.error(exc.output.rstrip("\n"))
-            raise
-        if output:
-            for line in output.rstrip("\n").splitlines():
-                console.line(f"        {console.style.dim(line)}")
+        if not dry_run:
+            subprocess.run(resolved, check=True)  # noqa: S603
     return len(commands)
 
 
@@ -435,7 +447,10 @@ def install(options: InstallOptions, *, console: Console | None = None) -> None:
             console=out,
         )
 
-        for mapping in iter_category_paths(category):
+        for mapping in iter_category_paths(
+            category,
+            allow_missing_generated=options.dry_run,
+        ):
             file_count += 1
             out.mapping_action(
                 options.mode.value,
@@ -466,6 +481,25 @@ def install(options: InstallOptions, *, console: Console | None = None) -> None:
     out.line(out.style.bold(summary))
 
 
+def _format_diff_summary(
+    changed_files: int,
+    changed_categories: int,
+    skipped_files: int,
+    style: Style,
+) -> str:
+    skip_suffix = (
+        f" ({pluralize(skipped_files, 'unfetched file')} skipped)"
+        if skipped_files
+        else ""
+    )
+    if changed_files == 0:
+        return style.green(f"No differences found{skip_suffix}.")
+    return style.yellow(
+        f"Found differences in {pluralize(changed_files, 'file')} across "
+        f"{pluralize(changed_categories, 'category', 'categories')}{skip_suffix}.",
+    )
+
+
 def diff(options: DiffOptions, *, console: Console | None = None) -> None:
     """Write unified diffs between repository files and live destinations."""
     out = Console.default() if console is None else console
@@ -473,30 +507,37 @@ def diff(options: DiffOptions, *, console: Console | None = None) -> None:
 
     changed_categories = 0
     changed_files = 0
+    skipped_files = 0
 
     for category in iter_active_categories(options.categories):
-        category_diffs = compute_category_diffs(category)
-        if not category_diffs:
+        result = compute_category_diffs(category)
+        if not result.diffs and not result.skipped:
             continue
 
-        changed_categories += 1
+        if result.diffs:
+            changed_categories += 1
         out.category_header(category)
-        for file_diff in category_diffs:
+        for mapping in result.skipped:
+            skipped_files += 1
+            out.line(
+                f"  {out.style.dim('skip')}  "
+                f"{mapping.repo_label} {out.style.dim('(not fetched yet)')}",
+            )
+        for file_diff in result.diffs:
             changed_files += 1
             out.mapping_action("diff", file_diff.mapping, color=out.style.yellow)
             for delta in file_diff.lines:
                 out.line(f"    {format_diff_line(delta, out.style)}")
 
     out.line()
-    if changed_files == 0:
-        out.line(out.style.green("No differences found."))
-    else:
-        out.line(
-            out.style.yellow(
-                f"Found differences in {pluralize(changed_files, 'file')} across "
-                f"{pluralize(changed_categories, 'category', 'categories')}.",
-            ),
-        )
+    out.line(
+        _format_diff_summary(
+            changed_files,
+            changed_categories,
+            skipped_files,
+            out.style,
+        ),
+    )
 
 
 def parse_category(name: str) -> repository.Category:

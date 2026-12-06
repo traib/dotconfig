@@ -65,10 +65,16 @@ class Platform(str, enum.Enum):
 
 
 def _expand_path(raw: str) -> pathlib.Path:
-    if XDG_CONFIG_HOME_PLACEHOLDER in raw:
+    if raw.startswith(XDG_CONFIG_HOME_PLACEHOLDER):
         xdg = os.environ.get("XDG_CONFIG_HOME", "")
-        xdg_base = xdg if pathlib.Path(xdg).is_absolute() else "~/.config"
-        raw = raw.replace(XDG_CONFIG_HOME_PLACEHOLDER, xdg_base)
+        base = (
+            pathlib.Path(xdg)
+            if pathlib.Path(xdg).is_absolute()
+            else pathlib.Path("~/.config").expanduser()
+        )
+        suffix = raw.removeprefix(XDG_CONFIG_HOME_PLACEHOLDER).lstrip("/\\")
+        expanded_suffix = os.path.expandvars(suffix)
+        return base.joinpath(expanded_suffix) if expanded_suffix else base
     return pathlib.Path(os.path.expandvars(raw)).expanduser()
 
 
@@ -128,6 +134,7 @@ class Command:
     """External command executed before or after installing a category."""
 
     args: tuple[str, ...]
+    outputs: tuple[pathlib.Path, ...] = ()
 
     def __post_init__(self) -> None:
         """Validate that at least the executable argument is provided."""
@@ -135,9 +142,13 @@ class Command:
             raise EmptyCommandError
 
     @classmethod
-    def of(cls, *args: str | os.PathLike[str]) -> Command:
+    def of(
+        cls,
+        *args: str | os.PathLike[str],
+        outputs: tuple[pathlib.Path, ...] = (),
+    ) -> Command:
         """Build a Command from string or PathLike arguments."""
-        return cls(tuple(os.fspath(arg) for arg in args))
+        return cls(tuple(os.fspath(arg) for arg in args), outputs=outputs)
 
     def on_current_platform(self) -> tuple[str, ...]:
         """Resolve the executable on PATH, falling back to its raw name."""
@@ -161,6 +172,7 @@ def curl_https(url: str, output: pathlib.Path) -> Command:
         url,
         "--output",
         output,
+        outputs=(output,),
     )
 
 
@@ -217,6 +229,13 @@ class Category(str, enum.Enum):
     def after_install(self) -> tuple[Command, ...]:
         """Return commands to execute after linking or copying files."""
         return self.description.after_install
+
+    @property
+    def generated_paths(self) -> frozenset[pathlib.Path]:
+        """Return repository paths produced by before_install hooks."""
+        return frozenset(
+            output for command in self.before_install for output in command.outputs
+        )
 
     def is_disabled(self, target_platform: Platform | None = None) -> bool:
         """Return True if no locations apply to the active or given platform."""
