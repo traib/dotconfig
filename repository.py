@@ -12,6 +12,11 @@ import os
 import pathlib
 import platform
 import shutil
+import types
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
 REPOSITORY = SCRIPT_DIR.joinpath("repository")
@@ -35,14 +40,12 @@ class EmptyCommandError(ValueError):
         super().__init__("Command.args must not be empty")
 
 
-class UnknownPrerequisiteError(ValueError):
-    """Raised when a Category references an undefined prerequisite."""
+class MissingCategoryDescriptionError(ValueError):
+    """Raised when a Category member has no entry in CATEGORY_DESCRIPTIONS."""
 
-    def __init__(self, category: str, prerequisite: str) -> None:
-        """Initialize the error message with category and prerequisite names."""
-        super().__init__(
-            f"{category} references unknown prerequisite {prerequisite!r}",
-        )
+    def __init__(self, category: Category) -> None:
+        """Initialize the error message with the undocumented category."""
+        super().__init__(f"Missing CategoryDescription for {category.name}")
 
 
 class Platform(str, enum.Enum):
@@ -83,13 +86,24 @@ class Location:
         if not self.repo:
             raise EmptyRepoPathError
 
+    @classmethod
+    def all_platforms(cls, repo: str, dst: str) -> Location:
+        """Map repo to the same destination template on Linux, Darwin, and Windows."""
+        return cls(repo=repo, linux=dst, darwin=dst, windows=dst)
+
+    @classmethod
+    def unix(cls, repo: str, dst: str) -> Location:
+        """Map repo to the same destination template on Linux and Darwin."""
+        return cls(repo=repo, linux=dst, darwin=dst)
+
     def path_for(self, target_platform: Platform) -> str | None:
         """Return the raw destination path template for the given platform."""
-        if target_platform is Platform.LINUX:
-            return self.linux
-        if target_platform is Platform.DARWIN:
-            return self.darwin
-        return self.windows
+        platform_paths: dict[Platform, str | None] = {
+            Platform.LINUX: self.linux,
+            Platform.DARWIN: self.darwin,
+            Platform.WINDOWS: self.windows,
+        }
+        return platform_paths[target_platform]
 
     def inside_repository(self) -> pathlib.Path:
         """Return the absolute path to this location inside the repository."""
@@ -139,6 +153,8 @@ def curl_https(url: str, output: pathlib.Path) -> Command:
         "--location",
         "--proto",
         "=https",
+        "--proto-redir",
+        "=https",
         "--tlsv1.2",
         "--silent",
         "--show-error",
@@ -148,201 +164,59 @@ def curl_https(url: str, output: pathlib.Path) -> Command:
     )
 
 
-@dataclasses.dataclass(frozen=True)
-class CategoryDescription:
-    """Metadata describing a dotfile category and its hooks."""
-
-    prerequisites: tuple[str, ...] = ()
-    before_install: tuple[Command, ...] = ()
-    locations: tuple[Location, ...] = ()
-    after_install: tuple[Command, ...] = ()
-
-
-class Category(enum.Enum):
+class Category(str, enum.Enum):
     """Managed dotfile categories."""
 
-    BASH = CategoryDescription(
-        prerequisites=("SH",),
-        locations=(
-            Location(
-                repo="bash/bash_profile",
-                linux="~/.bash_profile",
-                darwin="~/.bash_profile",
-                windows="~/.bash_profile",
-            ),
-            Location(
-                repo="bash/bashrc",
-                linux="~/.bashrc",
-                darwin="~/.bashrc",
-                windows="~/.bashrc",
-            ),
-        ),
-    )
+    BASH = "bash"
+    BREW = "brew"
+    GIT = "git"
+    GO = "go"
+    REDHAT = "redhat"
+    RUFF = "ruff"
+    SH = "sh"
+    VIM = "vim"
+    VSCODE = "vscode"
+    ZSH = "zsh"
 
-    BREW = CategoryDescription(
-        locations=(
-            # https://docs.brew.sh/Manpage#bundle-subcommand
-            # brew update && brew upgrade --greedy && brew autoremove && brew cleanup
-            # brew bundle dump --global --force
-            Location(
-                repo="brew/Brewfile",
-                darwin="~/.Brewfile",
-            ),
-        ),
-        after_install=(Command.of("brew", "bundle", "upgrade", "--global"),),
-    )
+    @property
+    def cli_name(self) -> str:
+        """Return the lowercase CLI identifier for this category."""
+        return self.value
 
-    GIT = CategoryDescription(
-        locations=(
-            Location(
-                repo="git/config",
-                linux="~/.gitconfig",
-                darwin="~/.gitconfig",
-                windows="~/.gitconfig",
-            ),
-        ),
-    )
+    @classmethod
+    def cli_names(cls) -> tuple[str, ...]:
+        """Return all lowercase CLI category names in declaration order."""
+        return tuple(category.cli_name for category in cls)
 
-    GO = CategoryDescription(
-        locations=(
-            # https://go.dev/doc/telemetry
-            Location(
-                repo="go/telemetry/mode",
-                linux="$XDG_CONFIG_HOME/go/telemetry/mode",
-                darwin="~/Library/Application Support/go/telemetry/mode",
-                windows="%APPDATA%/go/telemetry/mode",
-            ),
-        ),
-    )
+    @classmethod
+    def from_cli_name(cls, name: str) -> Category:
+        """Resolve a CLI category name (case-insensitive) to a Category."""
+        return cls(name.lower())
 
-    REDHAT = CategoryDescription(
-        locations=(
-            Location(
-                repo="redhat/io.quarkus.analytics.localconfig",
-                linux="~/.redhat/io.quarkus.analytics.localconfig",
-                darwin="~/.redhat/io.quarkus.analytics.localconfig",
-                windows="~/.redhat/io.quarkus.analytics.localconfig",
-            ),
-        ),
-    )
-
-    RUFF = CategoryDescription(
-        locations=(
-            # https://docs.astral.sh/ruff/configuration/#config-file-discovery
-            Location(
-                repo="ruff/ruff.toml",
-                linux="$XDG_CONFIG_HOME/ruff/ruff.toml",
-                darwin="$XDG_CONFIG_HOME/ruff/ruff.toml",
-                windows="%APPDATA%/ruff/ruff.toml",
-            ),
-        ),
-    )
-
-    SH = CategoryDescription(
-        locations=(
-            Location(
-                repo="sh/inputrc",
-                linux="~/.inputrc",
-                darwin="~/.inputrc",
-                windows="~/.inputrc",
-            ),
-            Location(
-                repo="sh/profile",
-                linux="~/.profile",
-                darwin="~/.profile",
-                windows="~/.profile",
-            ),
-        ),
-    )
-
-    VIM = CategoryDescription(
-        before_install=(
-            curl_https(
-                "https://raw.githubusercontent.com/vim/vim/refs/heads/master/runtime/defaults.vim",
-                REPOSITORY.joinpath("vim/vimrc"),
-            ),
-        ),
-        locations=(
-            Location(
-                repo="vim/vimrc",
-                linux="~/.vimrc",
-                darwin="~/.vimrc",
-                windows="~/.vimrc",
-            ),
-            Location(
-                repo="vim/ideavimrc",
-                linux="~/.ideavimrc",
-                darwin="~/.ideavimrc",
-                windows="~/.ideavimrc",
-            ),
-        ),
-    )
-
-    VSCODE = CategoryDescription(
-        locations=(
-            # https://code.visualstudio.com/docs/configure/settings#_settings-file-locations
-            Location(
-                repo="vscode/User/",
-                linux="$XDG_CONFIG_HOME/Code/User/",
-                darwin="~/Library/Application Support/Code/User/",
-                windows="%APPDATA%/Code/User/",
-            ),
-            Location(
-                repo="vscode/argv.json",
-                linux="~/.vscode/argv.json",
-                darwin="~/.vscode/argv.json",
-                windows="~/.vscode/argv.json",
-            ),
-        ),
-    )
-
-    ZSH = CategoryDescription(
-        prerequisites=("SH",),
-        before_install=(
-            curl_https(
-                "https://raw.githubusercontent.com/grml/grml-etc-core/master/etc/zsh/zshrc",
-                REPOSITORY.joinpath("zsh/zshrc"),
-            ),
-        ),
-        locations=(
-            # https://wiki.archlinux.org/index.php/zsh#Startup/Shutdown_files
-            Location(
-                repo="zsh/zshrc.pre",
-                linux="~/.zshrc.pre",
-                darwin="~/.zshrc.pre",
-            ),
-            Location(
-                repo="zsh/zshrc",
-                linux="~/.zshrc",
-                darwin="~/.zshrc",
-            ),
-            Location(
-                repo="zsh/zshrc.local",
-                linux="~/.zshrc.local",
-                darwin="~/.zshrc.local",
-            ),
-        ),
-    )
+    @property
+    def description(self) -> CategoryDescription:
+        """Return the declarative specification for this category."""
+        return CATEGORY_DESCRIPTIONS[self]
 
     @property
     def prerequisites(self) -> tuple[Category, ...]:
         """Return prerequisite categories that must run before this category."""
-        return tuple(Category[name] for name in self.value.prerequisites)
+        return self.description.prerequisites
 
     @property
     def before_install(self) -> tuple[Command, ...]:
         """Return commands to execute before linking or copying files."""
-        return self.value.before_install
+        return self.description.before_install
 
     @property
     def locations(self) -> tuple[Location, ...]:
         """Return all repository-to-destination file mappings."""
-        return self.value.locations
+        return self.description.locations
 
     @property
     def after_install(self) -> tuple[Command, ...]:
         """Return commands to execute after linking or copying files."""
-        return self.value.after_install
+        return self.description.after_install
 
     def is_disabled(self, target_platform: Platform | None = None) -> bool:
         """Return True if no locations apply to the active or given platform."""
@@ -352,12 +226,122 @@ class Category(enum.Enum):
         )
 
 
+@dataclasses.dataclass(frozen=True)
+class CategoryDescription:
+    """Metadata describing a dotfile category and its hooks."""
+
+    prerequisites: tuple[Category, ...] = ()
+    before_install: tuple[Command, ...] = ()
+    locations: tuple[Location, ...] = ()
+    after_install: tuple[Command, ...] = ()
+
+
+CATEGORY_DESCRIPTIONS: Mapping[Category, CategoryDescription] = types.MappingProxyType(
+    {
+        Category.BASH: CategoryDescription(
+            prerequisites=(Category.SH,),
+            locations=(
+                Location.all_platforms("bash/bash_profile", "~/.bash_profile"),
+                Location.all_platforms("bash/bashrc", "~/.bashrc"),
+            ),
+        ),
+        Category.BREW: CategoryDescription(
+            locations=(
+                # https://docs.brew.sh/Manpage#bundle-subcommand
+                # brew update && brew upgrade --greedy
+                # brew autoremove && brew cleanup
+                # brew bundle dump --global --force
+                Location(repo="brew/Brewfile", darwin="~/.Brewfile"),
+            ),
+            after_install=(Command.of("brew", "bundle", "upgrade", "--global"),),
+        ),
+        Category.GIT: CategoryDescription(
+            locations=(Location.all_platforms("git/config", "~/.gitconfig"),),
+        ),
+        Category.GO: CategoryDescription(
+            locations=(
+                # https://go.dev/doc/telemetry
+                Location(
+                    repo="go/telemetry/mode",
+                    linux="$XDG_CONFIG_HOME/go/telemetry/mode",
+                    darwin="~/Library/Application Support/go/telemetry/mode",
+                    windows="%APPDATA%/go/telemetry/mode",
+                ),
+            ),
+        ),
+        Category.REDHAT: CategoryDescription(
+            locations=(
+                Location.all_platforms(
+                    "redhat/io.quarkus.analytics.localconfig",
+                    "~/.redhat/io.quarkus.analytics.localconfig",
+                ),
+            ),
+        ),
+        Category.RUFF: CategoryDescription(
+            locations=(
+                # https://docs.astral.sh/ruff/configuration/#config-file-discovery
+                Location(
+                    repo="ruff/ruff.toml",
+                    linux="$XDG_CONFIG_HOME/ruff/ruff.toml",
+                    darwin="$XDG_CONFIG_HOME/ruff/ruff.toml",
+                    windows="%APPDATA%/ruff/ruff.toml",
+                ),
+            ),
+        ),
+        Category.SH: CategoryDescription(
+            locations=(
+                Location.all_platforms("sh/inputrc", "~/.inputrc"),
+                Location.all_platforms("sh/profile", "~/.profile"),
+            ),
+        ),
+        Category.VIM: CategoryDescription(
+            before_install=(
+                curl_https(
+                    "https://raw.githubusercontent.com/vim/vim/refs/heads/master/runtime/defaults.vim",
+                    REPOSITORY.joinpath("vim/vimrc"),
+                ),
+            ),
+            locations=(
+                Location.all_platforms("vim/vimrc", "~/.vimrc"),
+                Location.all_platforms("vim/ideavimrc", "~/.ideavimrc"),
+            ),
+        ),
+        Category.VSCODE: CategoryDescription(
+            locations=(
+                # https://code.visualstudio.com/docs/configure/settings#_settings-file-locations
+                Location(
+                    repo="vscode/User/",
+                    linux="$XDG_CONFIG_HOME/Code/User/",
+                    darwin="~/Library/Application Support/Code/User/",
+                    windows="%APPDATA%/Code/User/",
+                ),
+                Location.all_platforms("vscode/argv.json", "~/.vscode/argv.json"),
+            ),
+        ),
+        Category.ZSH: CategoryDescription(
+            prerequisites=(Category.SH,),
+            before_install=(
+                curl_https(
+                    "https://raw.githubusercontent.com/grml/grml-etc-core/master/etc/zsh/zshrc",
+                    REPOSITORY.joinpath("zsh/zshrc"),
+                ),
+            ),
+            locations=(
+                # https://wiki.archlinux.org/index.php/zsh#Startup/Shutdown_files
+                Location.unix("zsh/zshrc.pre", "~/.zshrc.pre"),
+                Location.unix("zsh/zshrc", "~/.zshrc"),
+                Location.unix("zsh/zshrc.local", "~/.zshrc.local"),
+            ),
+        ),
+    },
+)
+
+
 def _validate_categories() -> None:
     sorter: graphlib.TopologicalSorter[Category] = graphlib.TopologicalSorter()
     for category in Category:
-        for prereq_name in category.value.prerequisites:
-            if prereq_name not in Category.__members__:
-                raise UnknownPrerequisiteError(category.name, prereq_name)
+        if category not in CATEGORY_DESCRIPTIONS:
+            raise MissingCategoryDescriptionError(category)
         sorter.add(category, *category.prerequisites)
     sorter.prepare()
 

@@ -9,23 +9,26 @@ import argparse
 import contextlib
 import dataclasses
 import difflib
+import enum
 import graphlib
 import io
 import os
 import pathlib
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 from typing import TYPE_CHECKING, TextIO
 
-from repository import REPOSITORY, Category, Command, Platform
+import repository
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
 
 MIN_PYTHON = (3, 9)
 IGNORED_FILENAMES = frozenset({".DS_Store"})
+IGNORED_DIRNAMES = frozenset({"__pycache__", ".ruff_cache"})
 
 
 class InvalidCategoryError(argparse.ArgumentTypeError):
@@ -46,37 +49,204 @@ class UnsupportedPythonError(SystemExit):
         super().__init__(f"Python {version}+ is required")
 
 
+class InstallMode(str, enum.Enum):
+    """Strategy used to install repository files at destination paths."""
+
+    SYMLINK = "link"
+    COPY = "copy"
+
+    def apply(self, mapping: FileMapping) -> None:
+        """Install mapping.src at mapping.dst using this mode."""
+        operations: dict[
+            InstallMode,
+            Callable[[pathlib.Path, pathlib.Path], None],
+        ] = {
+            InstallMode.SYMLINK: symlink_force,
+            InstallMode.COPY: cp_force,
+        }
+        operations[self](mapping.src, mapping.dst)
+
+
+@dataclasses.dataclass(frozen=True)
+class FileMapping:
+    """Pair of repository source file and live destination path."""
+
+    src: pathlib.Path
+    dst: pathlib.Path
+
+    @property
+    def repo_label(self) -> str:
+        """Return the source path shortened relative to repository.REPOSITORY."""
+        return format_repo_path(self.src)
+
+    @property
+    def dst_label(self) -> str:
+        """Return the destination path shortened with '~' under home."""
+        return format_dst_path(self.dst)
+
+
+@dataclasses.dataclass(frozen=True)
+class FileDiff:
+    """Unified diff lines between a repository file and its destination."""
+
+    mapping: FileMapping
+    lines: tuple[str, ...]
+
+
 @dataclasses.dataclass(frozen=True)
 class InstallOptions:
     """Parsed arguments for the install subcommand."""
 
-    categories: tuple[Category, ...]
+    categories: tuple[repository.Category, ...]
     dry_run: bool
-    copy: bool
+    mode: InstallMode
 
 
 @dataclasses.dataclass(frozen=True)
 class DiffOptions:
     """Parsed arguments for the diff subcommand."""
 
-    categories: tuple[Category, ...]
+    categories: tuple[repository.Category, ...]
 
 
-def write_line(text: str = "") -> None:
-    """Write a line to stdout."""
-    sys.stdout.write(f"{text}\n")
+@dataclasses.dataclass(frozen=True)
+class Style:
+    """ANSI text styling disabled automatically when not writing to a TTY."""
+
+    enabled: bool
+
+    @classmethod
+    def for_stream(cls, stream: TextIO) -> Style:
+        """Enable ANSI color on interactive TTYs unless NO_COLOR is set."""
+        no_color = bool(os.environ.get("NO_COLOR"))
+        is_tty = hasattr(stream, "isatty") and stream.isatty()
+        return cls(enabled=is_tty and not no_color)
+
+    def _wrap(self, code: str, text: str) -> str:
+        return f"\x1b[{code}m{text}\x1b[0m" if self.enabled else text
+
+    def bold(self, text: str) -> str:
+        """Format text in bold."""
+        return self._wrap("1", text)
+
+    def dim(self, text: str) -> str:
+        """Format text dimmed."""
+        return self._wrap("2", text)
+
+    def cyan(self, text: str) -> str:
+        """Format text in cyan."""
+        return self._wrap("36", text)
+
+    def bold_cyan(self, text: str) -> str:
+        """Format text in bold cyan."""
+        return self._wrap("1;36", text)
+
+    def green(self, text: str) -> str:
+        """Format text in green."""
+        return self._wrap("32", text)
+
+    def red(self, text: str) -> str:
+        """Format text in red."""
+        return self._wrap("31", text)
+
+    def yellow(self, text: str) -> str:
+        """Format text in yellow."""
+        return self._wrap("33", text)
 
 
-def write_error(text: str) -> None:
-    """Write a line to stderr."""
-    sys.stderr.write(f"{text}\n")
+@dataclasses.dataclass(frozen=True)
+class Console:
+    """Terminal output writer combining output streams and ANSI styling."""
+
+    stdout: TextIO
+    stderr: TextIO
+    style: Style
+
+    @classmethod
+    def default(cls) -> Console:
+        """Create a Console bound to stdio with auto-detected TTY styling."""
+        return cls(
+            stdout=sys.stdout,
+            stderr=sys.stderr,
+            style=Style.for_stream(sys.stdout),
+        )
+
+    def line(self, text: str = "") -> None:
+        """Write a line to stdout."""
+        self.stdout.write(f"{text}\n")
+
+    def error(self, text: str) -> None:
+        """Write a line to stderr."""
+        self.stderr.write(f"{text}\n")
+
+    def category_header(self, category: repository.Category) -> None:
+        """Write a formatted section header for the given category."""
+        self.line()
+        self.line(
+            f"{self.style.bold_cyan('==>')} {self.style.bold(category.cli_name)}",
+        )
+
+    def mapping_action(
+        self,
+        label: str,
+        mapping: FileMapping,
+        *,
+        color: Callable[[str], str],
+    ) -> None:
+        """Write an aligned action line for a file mapping."""
+        self.line(
+            f"  {color(label)}  "
+            f"{mapping.repo_label} {self.style.dim('->')} {mapping.dst_label}",
+        )
 
 
-def topological_sort(categories: Sequence[Category]) -> tuple[Category, ...]:
+def pluralize(count: int, singular: str, plural: str | None = None) -> str:
+    """Format count with singular or plural noun."""
+    noun = singular if count == 1 else (f"{singular}s" if plural is None else plural)
+    return f"{count} {noun}"
+
+
+def format_repo_path(path: pathlib.Path) -> str:
+    """Return path relative to repository.REPOSITORY when possible."""
+    try:
+        return path.relative_to(repository.REPOSITORY).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def format_dst_path(path: pathlib.Path) -> str:
+    """Shorten paths under the current user's home directory with '~'."""
+    home = pathlib.Path.home()
+    try:
+        rel = path.relative_to(home)
+    except ValueError:
+        return str(path)
+    return "~" if rel == pathlib.Path() else f"~/{rel.as_posix()}"
+
+
+def format_diff_line(line: str, style: Style) -> str:
+    """Apply git-style ANSI coloring to a single unified diff line."""
+    text = line.rstrip("\r\n")
+    if text.startswith(("--- ", "+++ ")):
+        return style.bold(text)
+    if text.startswith("@@ "):
+        return style.cyan(text)
+    if text.startswith("-"):
+        return style.red(text)
+    if text.startswith("+"):
+        return style.green(text)
+    return text
+
+
+def topological_sort(
+    categories: Sequence[repository.Category],
+) -> tuple[repository.Category, ...]:
     """Return selected categories and their prerequisites in dependency order."""
-    selected = list(categories) if categories else list(Category)
-    visited: set[Category] = set()
-    sorter: graphlib.TopologicalSorter[Category] = graphlib.TopologicalSorter()
+    selected = list(categories) if categories else list(repository.Category)
+    visited: set[repository.Category] = set()
+    sorter: graphlib.TopologicalSorter[repository.Category] = (
+        graphlib.TopologicalSorter()
+    )
     while selected:
         category = selected.pop()
         if category in visited:
@@ -90,6 +260,16 @@ def topological_sort(categories: Sequence[Category]) -> tuple[Category, ...]:
             if prerequisite not in visited
         )
     return tuple(sorter.static_order())
+
+
+def iter_active_categories(
+    categories: Sequence[repository.Category],
+    target_platform: repository.Platform | None = None,
+) -> Iterator[repository.Category]:
+    """Yield enabled categories in topological order for the target platform."""
+    for category in topological_sort(categories):
+        if not category.is_disabled(target_platform):
+            yield category
 
 
 def open_or_empty(
@@ -111,25 +291,28 @@ def mkparents(path: pathlib.Path) -> None:
 def iter_location_paths(
     src: pathlib.Path,
     dst: pathlib.Path,
-) -> Iterator[tuple[pathlib.Path, pathlib.Path]]:
-    """Yield (source, destination) file pairs under src, ignoring macOS clutter."""
+) -> Iterator[FileMapping]:
+    """Yield sorted FileMapping pairs, skipping macOS clutter and caches."""
     if src.is_file():
-        yield (src, dst)
-    if src.is_dir():
-        for dirpath, _, filenames in os.walk(src):
+        yield FileMapping(src=src, dst=dst)
+    elif src.is_dir():
+        for dirpath, dirnames, filenames in os.walk(src):
+            dirnames[:] = sorted(
+                dirname for dirname in dirnames if dirname not in IGNORED_DIRNAMES
+            )
             dir_path = pathlib.PurePath(dirpath)
             for filename in sorted(filenames):
                 if filename in IGNORED_FILENAMES:
                     continue
                 rel = dir_path.relative_to(src).joinpath(filename)
-                yield (src.joinpath(rel), dst.joinpath(rel))
+                yield FileMapping(src=src.joinpath(rel), dst=dst.joinpath(rel))
 
 
 def iter_category_paths(
-    category: Category,
-    target_platform: Platform | None = None,
-) -> Iterator[tuple[pathlib.Path, pathlib.Path]]:
-    """Yield all active (source, destination) file pairs for a category."""
+    category: repository.Category,
+    target_platform: repository.Platform | None = None,
+) -> Iterator[FileMapping]:
+    """Yield all active FileMapping pairs for a category."""
     for location in category.locations:
         src = location.inside_repository()
         dst = location.outside_repository(target_platform)
@@ -138,38 +321,74 @@ def iter_category_paths(
         yield from iter_location_paths(src, dst)
 
 
+def compute_file_diff(mapping: FileMapping) -> FileDiff | None:
+    """Compute a unified diff for mapping, or None when contents match."""
+    with open_or_empty(mapping.src) as src, open_or_empty(mapping.dst) as dst:
+        lines = tuple(
+            difflib.unified_diff(
+                src.readlines(),
+                dst.readlines(),
+                fromfile=mapping.repo_label,
+                tofile=mapping.dst_label,
+                n=0,
+            ),
+        )
+    return FileDiff(mapping=mapping, lines=lines) if lines else None
+
+
+def compute_category_diffs(
+    category: repository.Category,
+    target_platform: repository.Platform | None = None,
+) -> tuple[FileDiff, ...]:
+    """Compute all non-empty file diffs for a category."""
+    diffs: list[FileDiff] = []
+    for mapping in iter_category_paths(category, target_platform):
+        file_diff = compute_file_diff(mapping)
+        if file_diff is not None:
+            diffs.append(file_diff)
+    return tuple(diffs)
+
+
+def _atomic_replace(
+    dst: pathlib.Path,
+    populate: Callable[[pathlib.Path], object],
+) -> None:
+    tmp_root = repository.REPOSITORY.joinpath("tmp")
+    tmp_root.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=tmp_root) as tmp_dir:
+        staged = pathlib.Path(tmp_dir).joinpath("staged")
+        populate(staged)
+        staged.replace(dst)
+
+
 def symlink_force(src: pathlib.Path, dst: pathlib.Path) -> None:
     """Atomically replace dst with a symlink pointing to src."""
-    with tempfile.TemporaryDirectory(dir=REPOSITORY.joinpath("tmp")) as tmp_dir:
-        tmp_symlink = pathlib.Path(tmp_dir).joinpath("symlink")
-        tmp_symlink.symlink_to(src)
-        tmp_symlink.replace(dst)
+
+    def _create_symlink(staged: pathlib.Path) -> None:
+        staged.symlink_to(src)
+
+    _atomic_replace(dst, _create_symlink)
 
 
 def cp_force(src: pathlib.Path, dst: pathlib.Path) -> None:
     """Atomically replace dst with a copy of src."""
-    with tempfile.TemporaryDirectory(dir=REPOSITORY.joinpath("tmp")) as tmp_dir:
-        tmp_cp = pathlib.Path(tmp_dir).joinpath("cp")
-        shutil.copyfile(src, tmp_cp, follow_symlinks=False)
-        tmp_cp.replace(dst)
+
+    def _copy_file(staged: pathlib.Path) -> None:
+        shutil.copyfile(src, staged, follow_symlinks=False)
+
+    _atomic_replace(dst, _copy_file)
 
 
-def print_category_header(category: Category) -> None:
-    """Write a framed banner for the given category."""
-    title = str(category)
-    border = "=" * len(title)
-    write_line()
-    write_line(border)
-    write_line(title)
-    write_line(border)
-
-
-def run_commands(commands: Sequence[Command], *, dry_run: bool) -> None:
-    """Run external hook commands unless dry_run is enabled."""
+def run_commands(
+    commands: Sequence[repository.Command],
+    *,
+    dry_run: bool,
+    console: Console,
+) -> int:
+    """Run external hook commands unless dry_run is enabled; return count."""
     for command in commands:
         resolved = command.on_current_platform()
-        write_line()
-        write_line(f"run{resolved}")
+        console.line(f"  {console.style.yellow('run ')}  {shlex.join(resolved)}")
 
         if dry_run:
             continue
@@ -182,109 +401,170 @@ def run_commands(commands: Sequence[Command], *, dry_run: bool) -> None:
             )
         except subprocess.CalledProcessError as exc:
             if exc.output:
-                write_error(exc.output)
+                console.error(exc.output.rstrip("\n"))
             raise
         if output:
-            write_line(output)
+            for line in output.rstrip("\n").splitlines():
+                console.line(f"        {console.style.dim(line)}")
+    return len(commands)
 
 
-def install(options: InstallOptions) -> None:
+def install(options: InstallOptions, *, console: Console | None = None) -> None:
     """Install selected categories via symlinks or copies."""
-    operation: Callable[[pathlib.Path, pathlib.Path], None] = (
-        cp_force if options.copy else symlink_force
+    out = Console.default() if console is None else console
+    flags: list[str] = []
+    if options.mode is InstallMode.COPY:
+        flags.append("--cp")
+    if options.dry_run:
+        flags.append("[dry-run]")
+    flag_suffix = f" {' '.join(flags)}" if flags else ""
+    out.line(
+        f"{out.style.bold('dotconfig install')}{out.style.yellow(flag_suffix)}",
     )
-    operation_name = "cp" if options.copy else "symlink"
 
-    for category in topological_sort(options.categories):
-        if category.is_disabled():
-            continue
-        print_category_header(category)
-        run_commands(category.before_install, dry_run=options.dry_run)
+    category_count = 0
+    file_count = 0
+    command_count = 0
 
-        for src_path, dst_path in iter_category_paths(category):
-            write_line()
-            write_line(f"{operation_name}(src='{src_path}', dst='{dst_path}')")
+    for category in iter_active_categories(options.categories):
+        category_count += 1
+        out.category_header(category)
+        command_count += run_commands(
+            category.before_install,
+            dry_run=options.dry_run,
+            console=out,
+        )
+
+        for mapping in iter_category_paths(category):
+            file_count += 1
+            out.mapping_action(
+                options.mode.value,
+                mapping,
+                color=out.style.green,
+            )
 
             if options.dry_run:
                 continue
 
-            mkparents(dst_path)
-            operation(src_path, dst_path)
+            mkparents(mapping.dst)
+            options.mode.apply(mapping)
 
-        run_commands(category.after_install, dry_run=options.dry_run)
+        command_count += run_commands(
+            category.after_install,
+            dry_run=options.dry_run,
+            console=out,
+        )
+
+    prefix = "Done (dry-run)" if options.dry_run else "Done"
+    summary = (
+        f"{prefix}: "
+        f"{pluralize(category_count, 'category', 'categories')}, "
+        f"{pluralize(file_count, 'file')}, "
+        f"{pluralize(command_count, 'command')}"
+    )
+    out.line()
+    out.line(out.style.bold(summary))
 
 
-def diff(options: DiffOptions) -> None:
+def diff(options: DiffOptions, *, console: Console | None = None) -> None:
     """Write unified diffs between repository files and live destinations."""
-    for category in topological_sort(options.categories):
-        if category.is_disabled():
+    out = Console.default() if console is None else console
+    out.line(out.style.bold("dotconfig diff"))
+
+    changed_categories = 0
+    changed_files = 0
+
+    for category in iter_active_categories(options.categories):
+        category_diffs = compute_category_diffs(category)
+        if not category_diffs:
             continue
-        print_category_header(category)
 
-        for src_path, dst_path in iter_category_paths(category):
-            with open_or_empty(src_path) as src, open_or_empty(dst_path) as dst:
-                deltas = list(
-                    difflib.unified_diff(
-                        src.readlines(),
-                        dst.readlines(),
-                        fromfile=str(src_path),
-                        tofile=str(dst_path),
-                        n=0,
-                    ),
-                )
-                if deltas:
-                    write_line()
-                    write_line("".join(deltas))
+        changed_categories += 1
+        out.category_header(category)
+        for file_diff in category_diffs:
+            changed_files += 1
+            out.mapping_action("diff", file_diff.mapping, color=out.style.yellow)
+            for delta in file_diff.lines:
+                out.line(f"    {format_diff_line(delta, out.style)}")
+
+    out.line()
+    if changed_files == 0:
+        out.line(out.style.green("No differences found."))
+    else:
+        out.line(
+            out.style.yellow(
+                f"Found differences in {pluralize(changed_files, 'file')} across "
+                f"{pluralize(changed_categories, 'category', 'categories')}.",
+            ),
+        )
 
 
-def parse_category(name: str) -> Category:
+def parse_category(name: str) -> repository.Category:
     """Parse a lowercase category name into its Category enum member."""
     try:
-        return Category[name.upper()]
-    except KeyError:
-        valid_choices = tuple(category.name.lower() for category in Category)
-        raise InvalidCategoryError(name, valid_choices) from None
+        return repository.Category.from_cli_name(name)
+    except ValueError:
+        raise InvalidCategoryError(name, repository.Category.cli_names()) from None
+
+
+def _add_categories_argument(
+    parser: argparse.ArgumentParser,
+    metavar: str,
+) -> None:
+    parser.add_argument(
+        "categories",
+        nargs="*",
+        type=parse_category,
+        metavar=metavar,
+    )
+
+
+class _ParsedArgs(argparse.Namespace):
+    """Typed namespace populated by argparse for dotconfig subcommands."""
+
+    subcommand: str
+    categories: list[repository.Category]
+    dry_run: bool = False
+    cp: bool = False
 
 
 def build_parser() -> argparse.ArgumentParser:
     """Build the top-level CLI argument parser."""
-    category_metavar = (
-        "{" + ",".join(category.name.lower() for category in Category) + "}"
-    )
+    category_metavar = "{" + ",".join(repository.Category.cli_names()) + "}"
 
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(
+        prog="settings.py",
+        description="Install and diff cross-platform dotfiles.",
+    )
     subparsers = parser.add_subparsers(dest="subcommand", required=True)
 
-    install_parser = subparsers.add_parser("install")
+    install_parser = subparsers.add_parser(
+        "install",
+        help="Install managed categories via symlinks or copies.",
+    )
     install_parser.add_argument("--dry-run", action="store_true")
     install_parser.add_argument("--cp", action="store_true")
-    install_parser.add_argument(
-        "categories",
-        nargs="*",
-        type=parse_category,
-        metavar=category_metavar,
-    )
+    _add_categories_argument(install_parser, category_metavar)
 
-    diff_parser = subparsers.add_parser("diff")
-    diff_parser.add_argument(
-        "categories",
-        nargs="*",
-        type=parse_category,
-        metavar=category_metavar,
+    diff_parser = subparsers.add_parser(
+        "diff",
+        help="Show unified diffs between repository and installed files.",
     )
+    _add_categories_argument(diff_parser, category_metavar)
 
     return parser
 
 
 def parse_args(argv: Sequence[str] | None = None) -> InstallOptions | DiffOptions:
     """Parse CLI arguments into a typed InstallOptions or DiffOptions object."""
-    parsed = build_parser().parse_args(argv)
+    parsed = build_parser().parse_args(argv, namespace=_ParsedArgs())
     categories = tuple(parsed.categories)
     if parsed.subcommand == "install":
+        mode = InstallMode.COPY if parsed.cp else InstallMode.SYMLINK
         return InstallOptions(
             categories=categories,
-            dry_run=bool(parsed.dry_run),
-            copy=bool(parsed.cp),
+            dry_run=parsed.dry_run,
+            mode=mode,
         )
     return DiffOptions(categories=categories)
 
@@ -295,7 +575,6 @@ def main(argv: Sequence[str] | None = None) -> None:
         raise UnsupportedPythonError(MIN_PYTHON)
 
     options = parse_args(argv)
-    write_line(str(options))
     if isinstance(options, InstallOptions):
         install(options)
     else:

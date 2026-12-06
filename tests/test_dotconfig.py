@@ -12,6 +12,7 @@ import json
 import os
 import pathlib
 import re
+import stat
 import tempfile
 import unittest
 from unittest import mock
@@ -20,18 +21,71 @@ import repository
 import settings
 
 
+class _FakeTTY(io.StringIO):
+    """In-memory text stream reporting itself as an interactive TTY."""
+
+    def isatty(self) -> bool:
+        """Report that this fake stream is attached to a TTY."""
+        return True
+
+
+def _plain_console() -> tuple[settings.Console, io.StringIO, io.StringIO]:
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    console = settings.Console(
+        stdout=stdout,
+        stderr=stderr,
+        style=settings.Style(enabled=False),
+    )
+    return (console, stdout, stderr)
+
+
 class TestRepositoryPaths(unittest.TestCase):
     """Tests for cross-platform path resolution and category definitions."""
 
     def test_all_repository_sources_exist(self) -> None:
         """Every declared repository location should exist on disk."""
         for category in repository.Category:
+            self.assertIn(category, repository.CATEGORY_DESCRIPTIONS)
             for location in category.locations:
                 src = location.inside_repository()
                 self.assertTrue(
                     src.exists(),
                     f"Missing repository path for {category.name}: {src}",
                 )
+
+    def test_location_factories_and_exhaustive_platforms(self) -> None:
+        """Location factories and path_for should handle every Platform."""
+        every = repository.Location.all_platforms("git/config", "~/.gitconfig")
+        for target_platform in repository.Platform:
+            self.assertEqual(every.path_for(target_platform), "~/.gitconfig")
+
+        unix_only = repository.Location.unix("zsh/zshrc", "~/.zshrc")
+        self.assertEqual(
+            unix_only.path_for(repository.Platform.LINUX),
+            "~/.zshrc",
+        )
+        self.assertEqual(
+            unix_only.path_for(repository.Platform.DARWIN),
+            "~/.zshrc",
+        )
+        self.assertIsNone(unix_only.path_for(repository.Platform.WINDOWS))
+
+    def test_category_cli_name_symmetry(self) -> None:
+        """Category.cli_name and from_cli_name should round-trip cleanly."""
+        self.assertEqual(
+            len(repository.Category.cli_names()),
+            len(repository.Category),
+        )
+        for category in repository.Category:
+            self.assertEqual(
+                repository.Category.from_cli_name(category.cli_name),
+                category,
+            )
+            self.assertEqual(
+                repository.Category.from_cli_name(category.name),
+                category,
+            )
 
     def test_darwin_paths(self) -> None:
         """Darwin paths should target Application Support and home dotfiles."""
@@ -160,15 +214,17 @@ class TestRepositoryPaths(unittest.TestCase):
             self.assertTrue(repository.Category.GIT.is_disabled())
 
     def test_curl_commands_enforce_https_and_fail(self) -> None:
-        """Download hooks must fail on HTTP errors and enforce HTTPS TLS 1.2+."""
+        """Download hooks must fail on HTTP errors and enforce HTTPS redirects."""
         for category in (repository.Category.VIM, repository.Category.ZSH):
             for command in category.before_install:
-                self.assertEqual(command.args[0], "curl")
-                self.assertIn("--fail", command.args)
-                self.assertIn("--location", command.args)
-                self.assertIn("--proto", command.args)
-                self.assertIn("=https", command.args)
-                self.assertIn("--tlsv1.2", command.args)
+                args = command.args
+                adjacent_pairs = list(zip(args, args[1:]))
+                self.assertEqual(args[0], "curl")
+                self.assertIn("--fail", args)
+                self.assertIn("--location", args)
+                self.assertIn("--tlsv1.2", args)
+                self.assertIn(("--proto", "=https"), adjacent_pairs)
+                self.assertIn(("--proto-redir", "=https"), adjacent_pairs)
 
     def test_validation_errors(self) -> None:
         """Empty repo paths and commands should raise dedicated error types."""
@@ -179,7 +235,7 @@ class TestRepositoryPaths(unittest.TestCase):
 
 
 class TestSettingsLogic(unittest.TestCase):
-    """Tests for sorting, directory walking, file reading, and CLI parsing."""
+    """Tests for sorting, filesystem ops, diffing, formatting, and CLI parsing."""
 
     def test_topological_sort_places_prerequisites_first(self) -> None:
         """SH must precede dependent shell categories BASH and ZSH."""
@@ -195,8 +251,8 @@ class TestSettingsLogic(unittest.TestCase):
             order.index(repository.Category.ZSH),
         )
 
-    def test_iter_location_paths_ignores_ds_store(self) -> None:
-        """Directory walks should skip .DS_Store and yield sorted paths."""
+    def test_iter_location_paths_sorts_and_prunes_clutter(self) -> None:
+        """Directory walks should skip .DS_Store and cache dirs in sorted order."""
         with tempfile.TemporaryDirectory() as tmp:
             src = pathlib.Path(tmp) / "src"
             dst = pathlib.Path(tmp) / "dst"
@@ -204,13 +260,29 @@ class TestSettingsLogic(unittest.TestCase):
             (src / ".DS_Store").write_bytes(b"\x00\x01\x02")
             (src / "b.json").write_text("{}\n", encoding="utf-8")
             (src / "a.json").write_text("{}\n", encoding="utf-8")
+            (src / "z_dir").mkdir()
+            (src / "z_dir" / "z.txt").write_text("z\n", encoding="utf-8")
+            (src / "a_dir").mkdir()
+            (src / "a_dir" / "a.txt").write_text("a\n", encoding="utf-8")
+            (src / ".ruff_cache").mkdir()
+            (src / ".ruff_cache" / "cached").write_text("x\n", encoding="utf-8")
+            (src / "__pycache__").mkdir()
+            (src / "__pycache__" / "mod.pyc").write_bytes(b"\x00")
 
-            pairs = list(settings.iter_location_paths(src, dst))
+            mappings = list(settings.iter_location_paths(src, dst))
             self.assertEqual(
-                pairs,
+                mappings,
                 [
-                    (src / "a.json", dst / "a.json"),
-                    (src / "b.json", dst / "b.json"),
+                    settings.FileMapping(src / "a.json", dst / "a.json"),
+                    settings.FileMapping(src / "b.json", dst / "b.json"),
+                    settings.FileMapping(
+                        src / "a_dir" / "a.txt",
+                        dst / "a_dir" / "a.txt",
+                    ),
+                    settings.FileMapping(
+                        src / "z_dir" / "z.txt",
+                        dst / "z_dir" / "z.txt",
+                    ),
                 ],
             )
 
@@ -226,12 +298,110 @@ class TestSettingsLogic(unittest.TestCase):
             with settings.open_or_empty(binary) as handle:
                 self.assertIn("ok", handle.read())
 
+    def test_mkparents_creates_nested_dirs_with_0700(self) -> None:
+        """Missing parent directories should be created with 0o700 mode."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            target = root / "alpha" / "beta" / "config.toml"
+            settings.mkparents(target)
+
+            self.assertTrue((root / "alpha").is_dir())
+            self.assertTrue((root / "alpha" / "beta").is_dir())
+            self.assertEqual(stat.S_IMODE((root / "alpha").stat().st_mode), 0o700)
+            self.assertEqual(
+                stat.S_IMODE((root / "alpha" / "beta").stat().st_mode),
+                0o700,
+            )
+
+    def test_symlink_force_and_cp_force_atomic_replace(self) -> None:
+        """InstallMode should atomically replace files, symlinks, and broken links."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            tmp_repo = root / "repo"
+            tmp_repo.mkdir()
+            src = tmp_repo / "sample.cfg"
+            src.write_text("managed\n", encoding="utf-8")
+            dst = root / "live.cfg"
+            mapping = settings.FileMapping(src=src, dst=dst)
+
+            with mock.patch.object(repository, "REPOSITORY", tmp_repo):
+                # Fresh symlink
+                settings.InstallMode.SYMLINK.apply(mapping)
+                self.assertTrue(dst.is_symlink())
+                self.assertEqual(dst.resolve(), src.resolve())
+
+                # Replace symlink with copy (must not modify src)
+                settings.InstallMode.COPY.apply(mapping)
+                self.assertFalse(dst.is_symlink())
+                self.assertEqual(dst.read_text(encoding="utf-8"), "managed\n")
+
+                # Replace existing regular file with symlink
+                dst.write_text("stale\n", encoding="utf-8")
+                settings.InstallMode.SYMLINK.apply(mapping)
+                self.assertTrue(dst.is_symlink())
+                self.assertEqual(dst.read_text(encoding="utf-8"), "managed\n")
+
+                # Replace broken symlink with copy
+                dst.unlink()
+                dst.symlink_to(root / "does-not-exist")
+                settings.InstallMode.COPY.apply(mapping)
+                self.assertFalse(dst.is_symlink())
+                self.assertEqual(dst.read_text(encoding="utf-8"), "managed\n")
+
+    def test_compute_file_diff_and_diff_rendering(self) -> None:
+        """Diff computation and CLI rendering should handle clean and changed files."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            src = root / "src.txt"
+            dst = root / "dst.txt"
+            src.write_text("line1\n", encoding="utf-8")
+            dst.write_text("line1\n", encoding="utf-8")
+
+            mapping = settings.FileMapping(src=src, dst=dst)
+            self.assertIsNone(settings.compute_file_diff(mapping))
+
+            dst.write_text("line2\n", encoding="utf-8")
+            file_diff = settings.compute_file_diff(mapping)
+            if file_diff is None:
+                self.fail("Expected a unified diff for modified destination")
+            self.assertTrue(any("-line1" in line for line in file_diff.lines))
+            self.assertTrue(any("+line2" in line for line in file_diff.lines))
+
+            clean_console, clean_out, _ = _plain_console()
+            with mock.patch.object(settings, "compute_category_diffs", return_value=()):
+                settings.diff(
+                    settings.DiffOptions(categories=(repository.Category.GIT,)),
+                    console=clean_console,
+                )
+            self.assertIn("No differences found.", clean_out.getvalue())
+
+            changed_console, changed_out, _ = _plain_console()
+            with mock.patch.object(
+                settings,
+                "compute_category_diffs",
+                return_value=(file_diff,),
+            ):
+                settings.diff(
+                    settings.DiffOptions(categories=(repository.Category.GIT,)),
+                    console=changed_console,
+                )
+            rendered = changed_out.getvalue()
+            self.assertIn("==> git", rendered)
+            self.assertIn("diff  ", rendered)
+            self.assertIn("-line1", rendered)
+            self.assertIn("+line2", rendered)
+            self.assertIn("Found differences in 1 file across 1 category.", rendered)
+
     def test_parse_args(self) -> None:
         """CLI parser should return typed option objects and reject bad names."""
         install_all = settings.parse_args(["install", "--dry-run"])
         self.assertEqual(
             install_all,
-            settings.InstallOptions(categories=(), dry_run=True, copy=False),
+            settings.InstallOptions(
+                categories=(),
+                dry_run=True,
+                mode=settings.InstallMode.SYMLINK,
+            ),
         )
 
         install_subset = settings.parse_args(["install", "--cp", "vscode", "go"])
@@ -240,7 +410,7 @@ class TestSettingsLogic(unittest.TestCase):
             settings.InstallOptions(
                 categories=(repository.Category.VSCODE, repository.Category.GO),
                 dry_run=False,
-                copy=True,
+                mode=settings.InstallMode.COPY,
             ),
         )
 
@@ -252,6 +422,58 @@ class TestSettingsLogic(unittest.TestCase):
                 settings.parse_args(["install", ""])
             with self.assertRaises(SystemExit):
                 settings.parse_args(["diff", "nonexistent"])
+
+    def test_output_formatting_and_tty_style(self) -> None:
+        """Formatting helpers should shorten paths and honor TTY + NO_COLOR."""
+        repo_file = repository.REPOSITORY / "git" / "config"
+        self.assertEqual(settings.format_repo_path(repo_file), "git/config")
+
+        home_file = pathlib.Path.home() / ".gitconfig"
+        self.assertEqual(settings.format_dst_path(home_file), "~/.gitconfig")
+
+        self.assertEqual(settings.pluralize(1, "file"), "1 file")
+        self.assertEqual(settings.pluralize(2, "file"), "2 files")
+        self.assertEqual(settings.pluralize(1, "category", "categories"), "1 category")
+        self.assertEqual(
+            settings.pluralize(2, "category", "categories"),
+            "2 categories",
+        )
+
+        plain = settings.Style(enabled=False)
+        colored = settings.Style(enabled=True)
+        self.assertEqual(settings.format_diff_line("+added\n", plain), "+added")
+        self.assertEqual(
+            settings.format_diff_line("+added\n", colored),
+            "\x1b[32m+added\x1b[0m",
+        )
+        self.assertEqual(
+            settings.format_diff_line("-removed\n", colored),
+            "\x1b[31m-removed\x1b[0m",
+        )
+
+        fake_tty = _FakeTTY()
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("NO_COLOR", None)
+            self.assertTrue(settings.Style.for_stream(fake_tty).enabled)
+            self.assertFalse(settings.Style.for_stream(io.StringIO()).enabled)
+
+        with mock.patch.dict(os.environ, {"NO_COLOR": "1"}):
+            self.assertFalse(settings.Style.for_stream(fake_tty).enabled)
+
+        console, stdout, _ = _plain_console()
+        settings.install(
+            settings.InstallOptions(
+                categories=(repository.Category.GIT,),
+                dry_run=True,
+                mode=settings.InstallMode.SYMLINK,
+            ),
+            console=console,
+        )
+        rendered = stdout.getvalue()
+        self.assertIn("dotconfig install [dry-run]", rendered)
+        self.assertIn("==> git", rendered)
+        self.assertIn("link  git/config -> ~/.gitconfig", rendered)
+        self.assertIn("Done (dry-run): 1 category, 1 file, 0 commands", rendered)
 
 
 class TestConfigInvariants(unittest.TestCase):
