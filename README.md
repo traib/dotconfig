@@ -9,35 +9,35 @@ Requires **Python 3.9+** (standard library only; use `py` or `python` instead of
 Install all categories for the current OS using symlinks (overwrites existing files and copies):
 
 ```sh
-python3 settings.py install
+python3 -m dotconfig install
 ```
 
 Install copies instead of symlinks (overwrites existing files and symlinks):
 
 ```sh
-python3 settings.py install --cp
+python3 -m dotconfig install --cp
 ```
 
 Install specific categories (prerequisites are resolved automatically in topological order):
 
 ```sh
-python3 settings.py install zsh vscode
+python3 -m dotconfig install zsh vscode
 ```
 
-Preview changes without modifying disk (flags can be combined freely):
+Preview changes without modifying disk (flags can be combined freely, add `-v` / `--verbose` for full paths and exact commands):
 
 ```sh
-python3 settings.py install --dry-run
-python3 settings.py install --dry-run --cp zsh
+python3 -m dotconfig install --dry-run
+python3 -m dotconfig install --dry-run --cp -v zsh
 ```
 
 ## Diff
 
-Compare repository files against live installed destinations before overwriting:
+Compare repository files against live installed destinations before overwriting (add `-v` / `--verbose` to include unchanged files and full uninstalled diffs):
 
 ```sh
-python3 settings.py diff
-python3 settings.py diff vscode git
+python3 -m dotconfig diff
+python3 -m dotconfig diff -v vscode git
 ```
 
 ## Categories
