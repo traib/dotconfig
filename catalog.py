@@ -93,6 +93,19 @@ GO = Category(
     ),
 )
 
+JJ = Category(
+    name="jj",
+    locations=(
+        # https://docs.jj-vcs.dev/latest/config/#user-config-files
+        Location(
+            repo=RepoPath("jj/config.toml"),
+            linux="$XDG_CONFIG_HOME/jj/config.toml",
+            darwin="$XDG_CONFIG_HOME/jj/config.toml",
+            windows="%APPDATA%/jj/config.toml",
+        ),
+    ),
+)
+
 REDHAT = Category(
     name="redhat",
     locations=(
@@ -195,5 +208,5 @@ ZSH = Category(
 
 CATALOG = Catalog(
     repo_root=REPOSITORY,
-    categories=(BASH, BREW, GIT, GO, REDHAT, RUFF, SH, VIM, VSCODE, ZSH),
+    categories=(BASH, BREW, GIT, GO, JJ, REDHAT, RUFF, SH, VIM, VSCODE, ZSH),
 )

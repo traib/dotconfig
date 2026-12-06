@@ -5,25 +5,13 @@
 
 [alias]
 	ad = add --patch
-	cm = commit
-	# Commit with today's 00:00:00 +0000 UTC timestamp; cd via GIT_PREFIX preserves relative pathspecs
-	cm0 = "!f() { \
-		cd -- \"${GIT_PREFIX:-.}\" && \
-		d=\"$(date -u +%Y-%m-%dT00:00:00Z)\" && \
-		GIT_COMMITTER_DATE=\"$d\" git commit --date=\"$d\" \"$@\"; \
-	}; f"
-	cma = commit --amend
-	# Amend preserving HEAD's AuthorDate and CommitDate truncated to 00:00:00 +0000 UTC
-	cma0 = "!f() { \
-		cd -- \"${GIT_PREFIX:-.}\" && \
-		adate=\"$(TZ=UTC git show -s --date=format-local:%Y-%m-%dT00:00:00Z --format=%ad HEAD)\" && \
-		cdate=\"$(TZ=UTC git show -s --date=format-local:%Y-%m-%dT00:00:00Z --format=%cd HEAD)\" && \
-		GIT_COMMITTER_DATE=\"$cdate\" git commit --amend --date=\"$adate\" \"$@\"; \
-	}; f"
+	b = branch
+	ci = commit
+	desc = commit --amend --only
 	df = diff
 	dfh = diff HEAD
-	lg = log --shortstat
-	lgf = log --shortstat --pretty=fuller
+	lg = log --graph --stat
+	lgf = log --graph --stat --pretty=fuller
 	lgr = log --pretty=reference
 	rb = rebase
 	rba = rebase --abort
@@ -31,6 +19,7 @@
 	rbi = rebase --interactive
 	rs = restore --patch
 	rss = restore --patch --staged
+	sq = commit --amend
 	st = status
 
 [branch]

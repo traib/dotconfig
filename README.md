@@ -48,6 +48,7 @@ python3 -m dotconfig diff -v vscode git
 | `brew` | macOS | `~/.Brewfile` + `brew bundle upgrade --global` |
 | `git` | Linux, macOS, Windows | `~/.gitconfig` |
 | `go` | Linux, macOS, Windows | Go telemetry opt-out (`mode = off`) |
+| `jj` | Linux, macOS, Windows | Hardened Jujutsu `config.toml` |
 | `redhat` | Linux, macOS, Windows | Quarkus analytics opt-out |
 | `ruff` | Linux, macOS, Windows | Global `ruff.toml` (`select = ["ALL"]`, Google docstrings) |
 | `sh` | Linux, macOS, Windows | `~/.inputrc`, `~/.profile` |

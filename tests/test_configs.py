@@ -8,9 +8,15 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import unittest
 
 import catalog
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    tomllib = None
 
 
 class TestConfigInvariants(unittest.TestCase):
@@ -45,6 +51,9 @@ class TestConfigInvariants(unittest.TestCase):
                     self.assertIs(data[key], expected)
                 else:
                     self.assertEqual(data[key], expected)
+
+        self.assertIs(data["files.watcherExclude"]["**/.jj/**"], expr2=True)
+        self.assertIs(data["search.exclude"]["**/.jj"], expr2=True)
 
         brewfile_text = (catalog.REPOSITORY / "brew/Brewfile").read_text(
             encoding="utf-8",
@@ -103,7 +112,100 @@ class TestConfigInvariants(unittest.TestCase):
         self.assertIn("\nHISTFILESIZE=\n", bashrc)
 
         git_config = (catalog.REPOSITORY / "git/config").read_text(encoding="utf-8")
-        self.assertIn("GIT_PREFIX", git_config)
+        self.assertNotIn('= "!', git_config)
+        for alias in (
+            "b = branch",
+            "ci = commit",
+            "desc = commit --amend --only",
+            "df = diff",
+            "lg = log --graph --stat",
+            "lgf = log --graph --stat --pretty=fuller",
+            "lgr = log --pretty=reference",
+            "rb = rebase",
+            "rs = restore --patch",
+            "sq = commit --amend",
+            "st = status",
+        ):
+            with self.subTest(git_alias=alias):
+                self.assertIn(alias, git_config)
+
+    def test_jj_config_hardening_and_git_symmetry(self) -> None:
+        """Jujutsu config must preserve privacy guardrails and Git alias symmetry."""
+        jj_text = (catalog.REPOSITORY / "jj/config.toml").read_text(encoding="utf-8")
+        self.assertNotIn("#:schema http", jj_text)
+        self.assertNotIn('"util"', jj_text)
+        self.assertIn('auto-track = "none()"', jj_text)
+        self.assertIn('confirm-before-push = "always"', jj_text)
+        self.assertIn('hostname = "localhost"', jj_text)
+        self.assertIn('username = "traib"', jj_text)
+        self.assertIn('eol-conversion = "input"', jj_text)
+
+        if tomllib is None:
+            return
+
+        jj_data = tomllib.loads(jj_text)
+        self.assertEqual(
+            jj_data["user"],
+            {"name": "traib", "email": "traib@users.noreply.github.com"},
+        )
+        self.assertEqual(
+            jj_data["operation"],
+            {"hostname": "localhost", "username": "traib"},
+        )
+        self.assertIs(jj_data["git"]["colocate"], expr2=True)
+        self.assertEqual(jj_data["git"]["confirm-before-push"], "always")
+        self.assertIs(jj_data["git"]["write-change-id-header"], expr2=True)
+        self.assertIn("wip:*", jj_data["git"]["private-commits"])
+        self.assertIn("private:*", jj_data["git"]["private-commits"])
+        self.assertEqual(jj_data["signing"]["backend"], "none")
+        self.assertEqual(jj_data["snapshot"]["auto-track"], "none()")
+        self.assertEqual(jj_data["snapshot"]["max-new-file-size"], "1MiB")
+        self.assertIs(jj_data["split"]["legacy-bookmark-behavior"], expr2=False)
+        self.assertEqual(jj_data["working-copy"]["eol-conversion"], "input")
+        self.assertEqual(jj_data["ui"]["conflict-marker-style"], "git")
+        self.assertEqual(jj_data["ui"]["diff-formatter"], ":color-words")
+        self.assertEqual(
+            jj_data["ui"]["bookmark-list-sort-keys"],
+            ["committer-date-"],
+        )
+        self.assertIs(jj_data["ui"]["show-cryptographic-signatures"], expr2=False)
+        self.assertNotIn("editor", jj_data["ui"])
+        self.assertEqual(
+            jj_data["templates"]["draft_commit_description"],
+            "builtin_draft_commit_description_with_diff",
+        )
+        self.assertIn(
+            "%Y-%m-%d %H:%M:%S %z",
+            jj_data["template-aliases"]["format_timestamp(timestamp)"],
+        )
+        self.assertEqual(
+            jj_data["revsets"]["bookmark-advance-to"],
+            "closest_pushable(@)",
+        )
+        self.assertIn("~mine()", jj_data["revset-aliases"]["immutable_heads()"])
+
+        expected_aliases = {
+            "clone",
+            "df",
+            "fetch",
+            "init",
+            "lg",
+            "lgf",
+            "lgr",
+            "push",
+            "rb",
+            "rs",
+            "sq",
+            "track",
+            "tug",
+            "untrack",
+        }
+        self.assertEqual(set(jj_data["aliases"].keys()), expected_aliases)
+        for name, spec in jj_data["aliases"].items():
+            with self.subTest(jj_alias=name):
+                self.assertTrue(spec["doc"])
+                self.assertTrue(spec["definition"])
+                self.assertNotEqual(spec["definition"][:2], ["util", "exec"])
 
 
 if __name__ == "__main__":

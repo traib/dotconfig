@@ -1,0 +1,75 @@
+# https://docs.jj-vcs.dev/latest/config/
+[user]
+name = "traib"
+email = "traib@users.noreply.github.com"
+
+[aliases]
+# Built-in jj aliases: b (bookmark), ci (commit), desc (describe), st (status)
+clone = { doc = "Clone a Git repository", definition = ["git", "clone"] }
+df = { doc = "Diff working copy", definition = ["diff"] }
+fetch = { doc = "Fetch from Git remote", definition = ["git", "fetch"] }
+init = { doc = "Initialize a Git-backed repository", definition = ["git", "init"] }
+lg = { doc = "Log graph with diffstat", definition = ["log", "--stat"] }
+lgf = { doc = "Detailed log graph with full timestamps and diffstat", definition = ["log", "--stat", "-T", "builtin_log_detailed"] }
+lgr = { doc = "Single-line log", definition = ["log", "-T", "builtin_log_oneline"] }
+push = { doc = "Push bookmarks to Git remote", definition = ["git", "push"] }
+rb = { doc = "Rebase revisions", definition = ["rebase"] }
+rs = { doc = "Interactively restore paths", definition = ["restore", "--interactive"] }
+sq = { doc = "Squash changes into parent or target revision", definition = ["squash"] }
+track = { doc = "Start tracking paths in the working copy", definition = ["file", "track"] }
+tug = { doc = "Advance nearest bookmark to closest pushable revision", definition = ["bookmark", "advance"] }
+untrack = { doc = "Stop tracking paths in the working copy", definition = ["file", "untrack"] }
+
+[git]
+colocate = true
+confirm-before-push = "always"
+# Refuse to push WIP or private commits (and any descendants stacked on them)
+private-commits = "description(glob-i:'wip:*') | description(glob-i:'private:*')"
+write-change-id-header = true
+
+# Avoid recording OS login and machine hostname in local .jj/repo/op_store
+[operation]
+hostname = "localhost"
+username = "traib"
+
+[revset-aliases]
+# Closest mutable commit that is described and non-empty (or a merge), for `jj tug` / `jj bookmark advance`
+'closest_pushable(to)' = 'heads(::to & mutable() & ~description(exact:"") & (~empty() | merges()))'
+# Protect commits authored by others on shared/tracked branches in addition to builtin immutable heads
+'immutable_heads()' = 'builtin_immutable_heads() | (trunk().. & ~mine())'
+
+[revsets]
+bookmark-advance-to = "closest_pushable(@)"
+
+[signing]
+backend = "none"
+
+[snapshot]
+# Require explicit `jj track` for new files so unignored secrets are never auto-snapshotted
+auto-track = "none()"
+max-new-file-size = "1MiB"
+
+[split]
+# Keep bookmarks on the first split commit instead of moving them to the second
+legacy-bookmark-behavior = false
+
+[template-aliases]
+# Match git's `log.date = iso`: preserve recorded offset so UTC 00:00:00 +0000 is visible as-is
+'format_timestamp(timestamp)' = 'timestamp.format("%Y-%m-%d %H:%M:%S %z")'
+
+[templates]
+# Match git's `commit.verbose = true`: show the commit diff below `JJ: ignore-rest` in the editor
+draft_commit_description = "builtin_draft_commit_description_with_diff"
+
+# Leave ui.editor unset so jj inherits $VISUAL/$EDITOR from ~/.profile (VS Code locally, vi over SSH)
+[ui]
+bookmark-list-sort-keys = ["committer-date-"]
+color = "auto"
+# Use Git diff3 conflict markers so VS Code and IntelliJ detect conflicts natively
+conflict-marker-style = "git"
+diff-formatter = ":color-words"
+show-cryptographic-signatures = false
+
+[working-copy]
+# Match git's `core.autocrlf = input` + `core.eol = lf`: normalize CRLF to LF on check-in only
+eol-conversion = "input"

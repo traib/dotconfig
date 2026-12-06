@@ -177,15 +177,24 @@ class TestModelAndCatalog(unittest.TestCase):
             go_mode.resolve_destination(model.Platform.DARWIN),
             home / "Library/Application Support/go/telemetry/mode",
         )
+        (jj_cfg,) = catalog.JJ.locations
         (ruff_cfg,) = catalog.RUFF.locations
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("XDG_CONFIG_HOME", None)
+            self.assertEqual(
+                jj_cfg.resolve_destination(model.Platform.DARWIN),
+                home / ".config/jj/config.toml",
+            )
             self.assertEqual(
                 ruff_cfg.resolve_destination(model.Platform.DARWIN),
                 home / ".config/ruff/ruff.toml",
             )
         custom_xdg = home / ".custom-xdg"
         with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(custom_xdg)}):
+            self.assertEqual(
+                jj_cfg.resolve_destination(model.Platform.DARWIN),
+                custom_xdg / "jj/config.toml",
+            )
             self.assertEqual(
                 ruff_cfg.resolve_destination(model.Platform.DARWIN),
                 custom_xdg / "ruff/ruff.toml",
@@ -196,6 +205,7 @@ class TestModelAndCatalog(unittest.TestCase):
         home = pathlib.Path.home()
         vscode_user, vscode_argv = catalog.VSCODE.locations
         (go_mode,) = catalog.GO.locations
+        (jj_cfg,) = catalog.JJ.locations
         (ruff_cfg,) = catalog.RUFF.locations
 
         with mock.patch.dict(os.environ, {}, clear=False):
@@ -207,6 +217,10 @@ class TestModelAndCatalog(unittest.TestCase):
             self.assertEqual(
                 go_mode.resolve_destination(model.Platform.LINUX),
                 home / ".config/go/telemetry/mode",
+            )
+            self.assertEqual(
+                jj_cfg.resolve_destination(model.Platform.LINUX),
+                home / ".config/jj/config.toml",
             )
             self.assertEqual(
                 ruff_cfg.resolve_destination(model.Platform.LINUX),
@@ -222,6 +236,10 @@ class TestModelAndCatalog(unittest.TestCase):
             self.assertEqual(
                 go_mode.resolve_destination(model.Platform.LINUX),
                 custom_xdg / "go/telemetry/mode",
+            )
+            self.assertEqual(
+                jj_cfg.resolve_destination(model.Platform.LINUX),
+                custom_xdg / "jj/config.toml",
             )
             self.assertEqual(
                 ruff_cfg.resolve_destination(model.Platform.LINUX),
@@ -253,6 +271,7 @@ class TestModelAndCatalog(unittest.TestCase):
         self.assertTrue(catalog.BREW.is_disabled(model.Platform.LINUX))
         self.assertTrue(catalog.BREW.is_disabled(model.Platform.WINDOWS))
         self.assertTrue(catalog.ZSH.is_disabled(model.Platform.WINDOWS))
+        self.assertFalse(catalog.JJ.is_disabled(model.Platform.WINDOWS))
         self.assertFalse(catalog.REDHAT.is_disabled(model.Platform.WINDOWS))
         self.assertFalse(catalog.VIM.is_disabled(model.Platform.WINDOWS))
 
@@ -269,6 +288,11 @@ class TestModelAndCatalog(unittest.TestCase):
         self.assertEqual(
             go_mode.path_for(model.Platform.WINDOWS),
             "%APPDATA%/go/telemetry/mode",
+        )
+        (jj_cfg,) = catalog.JJ.locations
+        self.assertEqual(
+            jj_cfg.path_for(model.Platform.WINDOWS),
+            "%APPDATA%/jj/config.toml",
         )
         (ruff_cfg,) = catalog.RUFF.locations
         self.assertEqual(
