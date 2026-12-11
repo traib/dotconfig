@@ -44,6 +44,7 @@ class TestConfigInvariants(unittest.TestCase):
             "python.analysis.typeCheckingMode": "strict",
             "python.languageServer": "Pylance",
             "ruff.configurationPreference": "filesystemFirst",
+            "ruff.importStrategy": "useBundled",
         }
         for key, expected in expected_settings.items():
             with self.subTest(key=key):
@@ -206,6 +207,44 @@ class TestConfigInvariants(unittest.TestCase):
                 self.assertTrue(spec["doc"])
                 self.assertTrue(spec["definition"])
                 self.assertNotEqual(spec["definition"][:2], ["util", "exec"])
+
+    def test_uv_and_ruff_config_hardening(self) -> None:
+        """Global uv and ruff configs must preserve supply-chain and safety guards."""
+        uv_text = (catalog.REPOSITORY / "uv/uv.toml").read_text(encoding="utf-8")
+        self.assertIn("allow-insecure-host = []", uv_text)
+        self.assertIn('exclude-newer = "7 days"', uv_text)
+        self.assertIn('index-strategy = "first-index"', uv_text)
+        self.assertIn('keyring-provider = "disabled"', uv_text)
+        self.assertIn("no-build = true", uv_text)
+        self.assertIn('python-downloads = "never"', uv_text)
+        self.assertIn('python-preference = "only-system"', uv_text)
+        self.assertIn("system-certs = false", uv_text)
+        self.assertIn('url = "https://pypi.org/simple"', uv_text)
+
+        ruff_text = (catalog.REPOSITORY / "ruff/ruff.toml").read_text(encoding="utf-8")
+        self.assertIn("unsafe-fixes = false", ruff_text)
+
+        if tomllib is None:
+            return
+
+        uv_data = tomllib.loads(uv_text)
+        self.assertEqual(uv_data["allow-insecure-host"], [])
+        self.assertEqual(uv_data["exclude-newer"], "7 days")
+        self.assertEqual(uv_data["index-strategy"], "first-index")
+        self.assertEqual(uv_data["keyring-provider"], "disabled")
+        self.assertIs(uv_data["no-build"], expr2=True)
+        self.assertEqual(uv_data["python-downloads"], "never")
+        self.assertEqual(uv_data["python-preference"], "only-system")
+        self.assertIs(uv_data["system-certs"], expr2=False)
+        self.assertEqual(
+            uv_data["index"],
+            [{"default": True, "url": "https://pypi.org/simple"}],
+        )
+
+        ruff_data = tomllib.loads(ruff_text)
+        self.assertIs(ruff_data["unsafe-fixes"], expr2=False)
+        self.assertEqual(ruff_data["lint"]["select"], ["ALL"])
+        self.assertEqual(ruff_data["lint"]["pydocstyle"]["convention"], "google")
 
 
 if __name__ == "__main__":

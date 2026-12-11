@@ -1,0 +1,21 @@
+# https://docs.astral.sh/uv/reference/settings/
+# Never bypass TLS certificate verification
+allow-insecure-host = []
+# Quarantine newly uploaded PyPI artifacts against fresh supply-chain attacks
+exclude-newer = "7 days"
+# Prevent multi-index dependency confusion
+index-strategy = "first-index"
+# Disable silent OS keychain/subprocess credential lookups
+keyring-provider = "disabled"
+# Block arbitrary setup.py/PEP 517 code execution in third-party source builds
+no-build = true
+# Never download Astral-managed Python binaries; use OS/Homebrew Python only
+python-downloads = "never"
+python-preference = "only-system"
+# Use bundled Mozilla root certificates rather than the OS trust store
+system-certs = false
+
+# Explicitly pin PyPI over HTTPS as the default package index
+[[index]]
+default = true
+url = "https://pypi.org/simple"

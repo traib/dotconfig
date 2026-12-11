@@ -179,6 +179,7 @@ class TestModelAndCatalog(unittest.TestCase):
         )
         (jj_cfg,) = catalog.JJ.locations
         (ruff_cfg,) = catalog.RUFF.locations
+        (uv_cfg,) = catalog.UV.locations
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("XDG_CONFIG_HOME", None)
             self.assertEqual(
@@ -188,6 +189,10 @@ class TestModelAndCatalog(unittest.TestCase):
             self.assertEqual(
                 ruff_cfg.resolve_destination(model.Platform.DARWIN),
                 home / ".config/ruff/ruff.toml",
+            )
+            self.assertEqual(
+                uv_cfg.resolve_destination(model.Platform.DARWIN),
+                home / ".config/uv/uv.toml",
             )
         custom_xdg = home / ".custom-xdg"
         with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(custom_xdg)}):
@@ -199,6 +204,10 @@ class TestModelAndCatalog(unittest.TestCase):
                 ruff_cfg.resolve_destination(model.Platform.DARWIN),
                 custom_xdg / "ruff/ruff.toml",
             )
+            self.assertEqual(
+                uv_cfg.resolve_destination(model.Platform.DARWIN),
+                custom_xdg / "uv/uv.toml",
+            )
 
     def test_linux_xdg_config_home(self) -> None:
         """Linux config paths should honor absolute XDG_CONFIG_HOME dynamically."""
@@ -207,6 +216,7 @@ class TestModelAndCatalog(unittest.TestCase):
         (go_mode,) = catalog.GO.locations
         (jj_cfg,) = catalog.JJ.locations
         (ruff_cfg,) = catalog.RUFF.locations
+        (uv_cfg,) = catalog.UV.locations
 
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("XDG_CONFIG_HOME", None)
@@ -226,6 +236,10 @@ class TestModelAndCatalog(unittest.TestCase):
                 ruff_cfg.resolve_destination(model.Platform.LINUX),
                 home / ".config/ruff/ruff.toml",
             )
+            self.assertEqual(
+                uv_cfg.resolve_destination(model.Platform.LINUX),
+                home / ".config/uv/uv.toml",
+            )
 
         custom_xdg = home / ".custom-xdg"
         with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(custom_xdg)}):
@@ -244,6 +258,10 @@ class TestModelAndCatalog(unittest.TestCase):
             self.assertEqual(
                 ruff_cfg.resolve_destination(model.Platform.LINUX),
                 custom_xdg / "ruff/ruff.toml",
+            )
+            self.assertEqual(
+                uv_cfg.resolve_destination(model.Platform.LINUX),
+                custom_xdg / "uv/uv.toml",
             )
             self.assertEqual(
                 vscode_argv.resolve_destination(model.Platform.LINUX),
@@ -273,6 +291,7 @@ class TestModelAndCatalog(unittest.TestCase):
         self.assertTrue(catalog.ZSH.is_disabled(model.Platform.WINDOWS))
         self.assertFalse(catalog.JJ.is_disabled(model.Platform.WINDOWS))
         self.assertFalse(catalog.REDHAT.is_disabled(model.Platform.WINDOWS))
+        self.assertFalse(catalog.UV.is_disabled(model.Platform.WINDOWS))
         self.assertFalse(catalog.VIM.is_disabled(model.Platform.WINDOWS))
 
         vscode_user, vscode_argv = catalog.VSCODE.locations
@@ -298,6 +317,11 @@ class TestModelAndCatalog(unittest.TestCase):
         self.assertEqual(
             ruff_cfg.path_for(model.Platform.WINDOWS),
             "%APPDATA%/ruff/ruff.toml",
+        )
+        (uv_cfg,) = catalog.UV.locations
+        self.assertEqual(
+            uv_cfg.path_for(model.Platform.WINDOWS),
+            "%APPDATA%/uv/uv.toml",
         )
 
         for category in catalog.CATALOG.categories:

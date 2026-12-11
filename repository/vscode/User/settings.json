@@ -116,6 +116,7 @@
     "remote.autoForwardPorts": false,
     "remote.restoreForwardedPorts": false,
     "ruff.configurationPreference": "filesystemFirst",
+    "ruff.importStrategy": "useBundled",
     "search.exclude": {
         "**/.jj": true,
         "**/.ruff_cache": true,

@@ -1,4 +1,7 @@
 # https://docs.astral.sh/ruff/configuration/
+# Never apply semantic-changing auto-fixes unless explicitly requested via CLI
+unsafe-fixes = false
+
 [lint]
 select = ["ALL"]
 # Avoid conflict with ruff format's trailing comma handling

@@ -131,6 +131,19 @@ RUFF = Category(
     ),
 )
 
+UV = Category(
+    name="uv",
+    locations=(
+        # https://docs.astral.sh/uv/concepts/configuration-files/
+        Location(
+            repo=RepoPath("uv/uv.toml"),
+            linux="$XDG_CONFIG_HOME/uv/uv.toml",
+            darwin="$XDG_CONFIG_HOME/uv/uv.toml",
+            windows="%APPDATA%/uv/uv.toml",
+        ),
+    ),
+)
+
 VIM = Category(
     name="vim",
     before_install=(
@@ -208,5 +221,5 @@ ZSH = Category(
 
 CATALOG = Catalog(
     repo_root=REPOSITORY,
-    categories=(BASH, BREW, GIT, GO, JJ, REDHAT, RUFF, SH, VIM, VSCODE, ZSH),
+    categories=(BASH, BREW, GIT, GO, JJ, REDHAT, RUFF, SH, UV, VIM, VSCODE, ZSH),
 )

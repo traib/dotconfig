@@ -52,6 +52,7 @@ python3 -m dotconfig diff -v vscode git
 | `redhat` | Linux, macOS, Windows | Quarkus analytics opt-out |
 | `ruff` | Linux, macOS, Windows | Global `ruff.toml` (`select = ["ALL"]`, Google docstrings) |
 | `sh` | Linux, macOS, Windows | `~/.inputrc`, `~/.profile` |
+| `uv` | Linux, macOS, Windows | Hardened global `uv.toml` (system Python only, 7-day cooldown, wheels-only) |
 | `vim` | Linux, macOS, Windows | `~/.vimrc` (upstream `defaults.vim`), `~/.ideavimrc` |
 | `vscode` | Linux, macOS, Windows | `Code/User/` (`settings.json`, `keybindings.json`), `~/.vscode/argv.json` |
 | `zsh` | Linux, macOS | `~/.zshrc.pre`, `~/.zshrc` (grml), `~/.zshrc.local` (requires `sh`) |
